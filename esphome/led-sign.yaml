@@ -297,9 +297,6 @@ globals:
     initial_value: '0'
   - id: g_channel
     type: std::string
-  - id: g_kick_ts   # kickoff, unix seconds (0 = unknown)
-    type: int64_t
-    initial_value: '0'
   - id: g_us_c
     type: std::string
   - id: g_us_a
@@ -1006,7 +1003,6 @@ interval:
             id(g_down) = p[7];
             id(g_poss) = atoi(p[8].c_str());
             id(g_channel) = p[9];
-            id(g_kick_ts) = p.size() > 14 ? atoll(p[14].c_str()) : 0;
             id(g_us_c) = p[10];
             id(g_us_a) = p[11];
             id(g_opp_c) = p[12];
@@ -1991,18 +1987,6 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
-      // Countdown to kickoff for the Bears pre-game card: "2:45" + "HR MIN",
-      // or "45" + "MIN" in the last hour. False once it's kickoff time (or the
-      // time is unknown), so the card shows just the kickoff time.
-      auto kick_in = [&](std::string &big, std::string &unit) -> bool {
-        if (id(g_kick_ts) <= 0 || id(g_kick_ts) <= ts) return false;
-        const int mins = (int) ((id(g_kick_ts) - ts + 59) / 60);
-        char b[12];
-        if (mins >= 60) { snprintf(b, sizeof b, "%d:%02d", mins / 60, mins % 60); unit = "HR MIN"; }
-        else { snprintf(b, sizeof b, "%d", mins); unit = "MIN"; }
-        big = b;
-        return true;
-      };
       // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
       // same 1 px black outline as the text while a background is drawn.
       auto at_sign = [&](int x, int y, Color c) {
@@ -2320,11 +2304,9 @@ display:
           return;
         }
         if (card == C_BEARS) {
-          // Countdown: BEARS VS (BEARS @ away), opponent, KICKOFF IN, the
-          // time left, then kickoff time and channel. No fill, so the sky
-          // shows through. Last lines drop first if a bar leaves too little room.
-          std::string big, unit;
-          const bool soon = kick_in(big, unit);
+          // BEARS VS (BEARS @ away), the opponent, kickoff time and channel.
+          // No fill, so the sky shows through. Last lines drop first if a
+          // bar leaves too little room.
           const Color us = hexc(id(g_us_a), 255);
           std::vector<Item> v;
           if (id(g_home)) v.push_back(T(id(f8), us, "BEARS VS"));
@@ -2333,15 +2315,10 @@ display:
             otxt(x0, y, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
             at_sign(x0 + tw + 3, y - 1, us);
           }});
-          v.push_back(T(id(f8), id(c_white), id(g_opp)));
-          if (soon) {
-            v.push_back(T(id(f8), id(c_dim), "KICKOFF IN"));
-            v.push_back(T(id(f16), id(c_amber), big));
-            v.push_back(T(id(f8), id(c_dim), unit));
-          }
-          v.push_back(T(id(f8), soon ? id(c_white) : id(c_amber), id(g_kick)));
+          v.push_back(T(id(f16), id(c_white), id(g_opp)));
+          v.push_back(T(id(f8), id(c_amber), id(g_kick)));
           if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
-          stack(v, 2, false);
+          stack(v, 4, false);
           return;
         }
         if (!have_wx) {
@@ -2416,27 +2393,16 @@ display:
         return;
       }
       if (card == C_BEARS && full) {
-        // Countdown (same layout as the themed card).
-        std::string big, unit;
-        const bool soon = kick_in(big, unit);
         const Color us = hexc(id(g_us_a), 255);
-        int y = 3;
-        if (id(g_home)) txt(cx, y, id(f8), us, TextAlign::TOP_CENTER, "BEARS VS");
+        if (id(g_home)) txt(cx, 8, id(f8), us, TextAlign::TOP_CENTER, "BEARS VS");
         else {
           const int tw = text_w(id(f8), "BEARS"), x0 = cx - (tw + 10) / 2;
-          txt(x0, y, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
-          at_sign(x0 + tw + 3, y - 1, us);
+          txt(x0, 8, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
+          at_sign(x0 + tw + 3, 7, us);
         }
-        txt(cx, y + 9, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
-        y += 19;
-        if (soon) {
-          txt(cx, y, id(f8), id(c_dim), TextAlign::TOP_CENTER, "KICKOFF IN");
-          txt(cx, y + 9, id(f16), id(c_amber), TextAlign::TOP_CENTER, big);
-          txt(cx, y + 23, id(f8), id(c_dim), TextAlign::TOP_CENTER, unit);
-          y += 33;
-        }
-        txt(cx, y, id(f8), soon ? id(c_white) : id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
-        if (!soon) txt(cx, y + 9, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
+        txt(cx, 19, id(f16), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
+        txt(cx, 39, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
+        txt(cx, 50, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
       }
       if (card == C_BEARS) {
