@@ -1987,6 +1987,47 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
+      // Team nickname from ESPN's abbreviation (the sensor only carries "NO");
+      // unknown abbreviations are shown as they are.
+      auto nick = [](const std::string &abbr) -> std::string {
+        static const char *table[][2] = {
+          {"ARI", "CARDINALS"},
+          {"ATL", "FALCONS"},
+          {"BAL", "RAVENS"},
+          {"BUF", "BILLS"},
+          {"CAR", "PANTHERS"},
+          {"CHI", "BEARS"},
+          {"CIN", "BENGALS"},
+          {"CLE", "BROWNS"},
+          {"DAL", "COWBOYS"},
+          {"DEN", "BRONCOS"},
+          {"DET", "LIONS"},
+          {"GB", "PACKERS"},
+          {"HOU", "TEXANS"},
+          {"IND", "COLTS"},
+          {"JAX", "JAGUARS"},
+          {"KC", "CHIEFS"},
+          {"LV", "RAIDERS"},
+          {"LAC", "CHARGERS"},
+          {"LAR", "RAMS"},
+          {"MIA", "DOLPHINS"},
+          {"MIN", "VIKINGS"},
+          {"NE", "PATRIOTS"},
+          {"NO", "SAINTS"},
+          {"NYG", "GIANTS"},
+          {"NYJ", "JETS"},
+          {"PHI", "EAGLES"},
+          {"PIT", "STEELERS"},
+          {"SF", "49ERS"},
+          {"SEA", "SEAHAWKS"},
+          {"TB", "BUCCANEERS"},
+          {"TEN", "TITANS"},
+          {"WSH", "COMMANDERS"},
+        };
+        for (auto &t : table)
+          if (abbr == t[0]) return t[1];
+        return abbr;
+      };
       // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
       // same 1 px black outline as the text while a background is drawn.
       auto at_sign = [&](int x, int y, Color c) {
@@ -2304,18 +2345,14 @@ display:
           return;
         }
         if (card == C_BEARS) {
-          // BEARS VS (BEARS @ away), the opponent, kickoff time and channel.
-          // No fill, so the sky shows through. Last lines drop first if a
-          // bar leaves too little room.
-          const Color us = hexc(id(g_us_a), 255);
+          // BEARS, VS (@ away), the opponent's nickname, kickoff time and
+          // channel. Both team names are the same size. No fill, so the sky
+          // shows through. Last lines drop first if a bar leaves too little room.
           std::vector<Item> v;
-          if (id(g_home)) v.push_back(T(id(f8), us, "BEARS VS"));
-          else v.push_back({5, [&, us](int y) {
-            const int tw = text_w(id(f8), "BEARS"), x0 = cx - (tw + 10) / 2;
-            otxt(x0, y, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
-            at_sign(x0 + tw + 3, y - 1, us);
-          }});
-          v.push_back(T(id(f16), id(c_white), id(g_opp)));
+          v.push_back(T(id(f8), hexc(id(g_us_a), 255), "BEARS"));
+          if (id(g_home)) v.push_back(T(id(f8), id(c_dim), "VS"));
+          else v.push_back({5, [&](int y) { at_sign(cx - 3, y - 1, id(c_dim)); }});
+          v.push_back(T(id(f8), hexc(id(g_opp_a), 255), nick(id(g_opp))));
           v.push_back(T(id(f8), id(c_amber), id(g_kick)));
           if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
           stack(v, 4, false);
@@ -2393,16 +2430,12 @@ display:
         return;
       }
       if (card == C_BEARS && full) {
-        const Color us = hexc(id(g_us_a), 255);
-        if (id(g_home)) txt(cx, 8, id(f8), us, TextAlign::TOP_CENTER, "BEARS VS");
-        else {
-          const int tw = text_w(id(f8), "BEARS"), x0 = cx - (tw + 10) / 2;
-          txt(x0, 8, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
-          at_sign(x0 + tw + 3, 7, us);
-        }
-        txt(cx, 19, id(f16), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
-        txt(cx, 39, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
-        txt(cx, 50, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
+        txt(cx, 6, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, "BEARS");
+        if (id(g_home)) txt(cx, 16, id(f8), id(c_dim), TextAlign::TOP_CENTER, "VS");
+        else at_sign(cx - 3, 15, id(c_dim));
+        txt(cx, 26, id(f8), hexc(id(g_opp_a), 255), TextAlign::TOP_CENTER, nick(id(g_opp)));
+        txt(cx, 40, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
+        txt(cx, 51, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
       }
       if (card == C_BEARS) {
