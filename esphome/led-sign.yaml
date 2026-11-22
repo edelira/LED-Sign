@@ -1987,24 +1987,46 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
-      // Bear head for the Bears pre-game card (the "C" is ESPN's only Bears
-      // logo, so this one is drawn): 28x28 with its top-left at (x, y).
+      // Roaring bear head for the Bears pre-game card (ESPN's only Bears logo
+      // is the "C"), as 28x28 pixel art. O orange, N navy (lifted so it shows
+      // on a dark sky), W white, . clear. Top-left at (x, y).
       auto bear = [&](int x, int y) {
-        const Color fur(255, 110, 20), ear(150, 55, 10), muzzle(255, 190, 110);
-        it.filled_circle(x + 5, y + 6, 6, black);
-        it.filled_circle(x + 22, y + 6, 6, black);
-        it.filled_circle(x + 14, y + 15, 12, black);
-        it.filled_circle(x + 5, y + 6, 5, fur);
-        it.filled_circle(x + 22, y + 6, 5, fur);
-        it.filled_circle(x + 5, y + 6, 2, ear);
-        it.filled_circle(x + 22, y + 6, 2, ear);
-        it.filled_circle(x + 14, y + 15, 11, fur);
-        it.filled_circle(x + 14, y + 20, 5, muzzle);
-        it.filled_rectangle(x + 12, y + 17, 5, 3, black);               // nose
-        it.vertical_line(x + 14, y + 20, 3, black);                     // mouth
-        it.horizontal_line(x + 12, y + 23, 5, black);
-        it.filled_rectangle(x + 8, y + 11, 2, 2, black);                // eyes
-        it.filled_rectangle(x + 18, y + 11, 2, 2, black);
+        static const char *px[28] = {
+          "............................",
+          "............................",
+          "...NNNNNN...........NNNNNN..",
+          "..NOOOOOON.........NOOOOOON.",
+          "..NOONNOOONNNNNNNNNOOONNOON.",
+          "..NONNNNOOOOOOOOOOOOONNNNON.",
+          "..NONNNNOOOOOOOOOOOOONNNNON.",
+          "..NOONNOOOOOOOOOOOOOOONNOON.",
+          "..NOOOOOOOOOOOOOOOOOOOOOOON.",
+          "..NOOOOOOOOOOOOOOOOOOOOOON..",
+          "..NOOOONNNOOOOOOOONNNOOOON..",
+          ".NOOOOOOOONNOOOONNOOOOOOOON.",
+          ".NOOOOOOONWNOOOONWNOOOOOOON.",
+          ".NOOOOOOOOOOOOOOOOOOOOOOOON.",
+          ".NOONOOOOOOOOOOOOOOOOOONOON.",
+          ".NOOONOOOOONNNNNNOOOOONOOON.",
+          ".NOONOOOOOOONNNNOOOOOOONOON.",
+          ".NOOONOOOOOOONNOOOOOOONOOON.",
+          ".NOOOOOOONNNNNNNNNNOOOOOOON.",
+          "..NOOOOOONWWNNNNWWNOOOOOON..",
+          "..NOOOOOOONNNNNNNNOOOOOOON..",
+          "...NOOOOOONNNNNNNNOOOOOON...",
+          "....NOOOOOOWOOOOWOOOOOON....",
+          ".....NOOOOONOOOONOOOOON.....",
+          "......NNNOOOONNOOOONNN......",
+          ".........NNNNNNNNNN.........",
+          "............................",
+          "............................",
+        };
+        const Color o(255, 95, 10), n(40, 80, 170), w(240, 235, 220);
+        for (int j = 0; j < 28; j++)
+          for (int i = 0; i < 28; i++) {
+            const char ch = px[j][i];
+            if (ch != '.') it.draw_pixel_at(x + i, y + j, ch == 'O' ? o : (ch == 'N' ? n : w));
+          }
       };
       // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
       // same 1 px black outline as the text while a background is drawn.
