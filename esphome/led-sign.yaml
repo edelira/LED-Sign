@@ -2043,7 +2043,9 @@ display:
       // November card: a turkey fanning its tail and bobbing its head; cy = body row.
       auto turkey = [&](int tx, int cy) {
         const float fan = 0.85f + 0.15f * (0.5f + 0.5f * sinf(tsec * 1.26f));
-        const Color fc[3] = {Color(230, 30, 40), Color(255, 110, 20), gold};
+        // Feathers at ~55%: a full-brightness block this big drew enough current
+        // to make the whole panel dip (flicker) on the sign's supply.
+        const Color fc[3] = {dimc(Color(230, 30, 40), 0.55f), dimc(Color(255, 110, 20), 0.55f), dimc(gold, 0.55f)};
         const int rr[3] = {14, 11, 8};
         for (int i = 0; i < 3; i++) {
           const int r = (int) lroundf(rr[i] * fan);
