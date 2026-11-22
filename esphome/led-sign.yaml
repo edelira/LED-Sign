@@ -297,6 +297,9 @@ globals:
     initial_value: '0'
   - id: g_channel
     type: std::string
+  - id: g_kick_ts   # kickoff, unix seconds (0 = unknown)
+    type: int64_t
+    initial_value: '0'
   - id: g_us_c
     type: std::string
   - id: g_us_a
@@ -1003,6 +1006,7 @@ interval:
             id(g_down) = p[7];
             id(g_poss) = atoi(p[8].c_str());
             id(g_channel) = p[9];
+            id(g_kick_ts) = p.size() > 14 ? atoll(p[14].c_str()) : 0;
             id(g_us_c) = p[10];
             id(g_us_a) = p[11];
             id(g_opp_c) = p[12];
@@ -1987,46 +1991,17 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
-      // Roaring bear head for the Bears pre-game card (ESPN's only Bears logo
-      // is the "C"), as 28x28 pixel art. O orange, N navy (lifted so it shows
-      // on a dark sky), W white, . clear. Top-left at (x, y).
-      auto bear = [&](int x, int y) {
-        static const char *px[28] = {
-          "............................",
-          "............................",
-          "...NNNNNN...........NNNNNN..",
-          "..NOOOOOON.........NOOOOOON.",
-          "..NOONNOOONNNNNNNNNOOONNOON.",
-          "..NONNNNOOOOOOOOOOOOONNNNON.",
-          "..NONNNNOOOOOOOOOOOOONNNNON.",
-          "..NOONNOOOOOOOOOOOOOOONNOON.",
-          "..NOOOOOOOOOOOOOOOOOOOOOOON.",
-          "..NOOOOOOOOOOOOOOOOOOOOOON..",
-          "..NOOOONNNOOOOOOOONNNOOOON..",
-          ".NOOOOOOOONNOOOONNOOOOOOOON.",
-          ".NOOOOOOONWNOOOONWNOOOOOOON.",
-          ".NOOOOOOOOOOOOOOOOOOOOOOOON.",
-          ".NOONOOOOOOOOOOOOOOOOOONOON.",
-          ".NOOONOOOOONNNNNNOOOOONOOON.",
-          ".NOONOOOOOOONNNNOOOOOOONOON.",
-          ".NOOONOOOOOOONNOOOOOOONOOON.",
-          ".NOOOOOOONNNNNNNNNNOOOOOOON.",
-          "..NOOOOOONWWNNNNWWNOOOOOON..",
-          "..NOOOOOOONNNNNNNNOOOOOOON..",
-          "...NOOOOOONNNNNNNNOOOOOON...",
-          "....NOOOOOOWOOOOWOOOOOON....",
-          ".....NOOOOONOOOONOOOOON.....",
-          "......NNNOOOONNOOOONNN......",
-          ".........NNNNNNNNNN.........",
-          "............................",
-          "............................",
-        };
-        const Color o(255, 95, 10), n(40, 80, 170), w(240, 235, 220);
-        for (int j = 0; j < 28; j++)
-          for (int i = 0; i < 28; i++) {
-            const char ch = px[j][i];
-            if (ch != '.') it.draw_pixel_at(x + i, y + j, ch == 'O' ? o : (ch == 'N' ? n : w));
-          }
+      // Countdown to kickoff for the Bears pre-game card: "2:45" + "HR MIN",
+      // or "45" + "MIN" in the last hour. False once it's kickoff time (or the
+      // time is unknown), so the card shows just the kickoff time.
+      auto kick_in = [&](std::string &big, std::string &unit) -> bool {
+        if (id(g_kick_ts) <= 0 || id(g_kick_ts) <= ts) return false;
+        const int mins = (int) ((id(g_kick_ts) - ts + 59) / 60);
+        char b[12];
+        if (mins >= 60) { snprintf(b, sizeof b, "%d:%02d", mins / 60, mins % 60); unit = "HR MIN"; }
+        else { snprintf(b, sizeof b, "%d", mins); unit = "MIN"; }
+        big = b;
+        return true;
       };
       // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
       // same 1 px black outline as the text while a background is drawn.
@@ -2345,20 +2320,28 @@ display:
           return;
         }
         if (card == C_BEARS) {
-          // Logo matchup: Bears bear left, opponent logo right, then VS (@ when
-          // away), kickoff time and channel. No fill, so the sky shows through.
-          // Last lines drop first if a bar leaves too little room.
+          // Countdown: BEARS VS (BEARS @ away), opponent, KICKOFF IN, the
+          // time left, then kickoff time and channel. No fill, so the sky
+          // shows through. Last lines drop first if a bar leaves too little room.
+          std::string big, unit;
+          const bool soon = kick_in(big, unit);
+          const Color us = hexc(id(g_us_a), 255);
           std::vector<Item> v;
-          v.push_back({28, [&](int y) {
-            bear(130, y);
-            if (auto *b = logo(id(g_opp), true)) it.image(162, y, b);
-            else otxt(176, y + 11, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
+          if (id(g_home)) v.push_back(T(id(f8), us, "BEARS VS"));
+          else v.push_back({5, [&, us](int y) {
+            const int tw = text_w(id(f8), "BEARS"), x0 = cx - (tw + 10) / 2;
+            otxt(x0, y, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
+            at_sign(x0 + tw + 3, y - 1, us);
           }});
-          if (id(g_home)) v.push_back(T(id(f8), hexc(id(g_us_a), 255), "VS"));
-          else v.push_back({5, [&](int y) { at_sign(cx - 3, y - 1, hexc(id(g_us_a), 255)); }});
-          v.push_back(T(id(f8), id(c_amber), id(g_kick)));
+          v.push_back(T(id(f8), id(c_white), id(g_opp)));
+          if (soon) {
+            v.push_back(T(id(f8), id(c_dim), "KICKOFF IN"));
+            v.push_back(T(id(f16), id(c_amber), big));
+            v.push_back(T(id(f8), id(c_dim), unit));
+          }
+          v.push_back(T(id(f8), soon ? id(c_white) : id(c_amber), id(g_kick)));
           if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
-          stack(v, 4, false);
+          stack(v, 2, false);
           return;
         }
         if (!have_wx) {
@@ -2433,14 +2416,27 @@ display:
         return;
       }
       if (card == C_BEARS && full) {
-        // Logo matchup (same layout as the themed card).
-        bear(130, 4);
-        if (auto *b = logo(id(g_opp), true)) it.image(162, 4, b);
-        else txt(176, 15, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
-        if (id(g_home)) txt(cx, 36, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, "VS");
-        else at_sign(cx - 3, 35, hexc(id(g_us_a), 255));
-        txt(cx, 46, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
-        txt(cx, 56, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
+        // Countdown (same layout as the themed card).
+        std::string big, unit;
+        const bool soon = kick_in(big, unit);
+        const Color us = hexc(id(g_us_a), 255);
+        int y = 3;
+        if (id(g_home)) txt(cx, y, id(f8), us, TextAlign::TOP_CENTER, "BEARS VS");
+        else {
+          const int tw = text_w(id(f8), "BEARS"), x0 = cx - (tw + 10) / 2;
+          txt(x0, y, id(f8), us, TextAlign::TOP_LEFT, "BEARS");
+          at_sign(x0 + tw + 3, y - 1, us);
+        }
+        txt(cx, y + 9, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
+        y += 19;
+        if (soon) {
+          txt(cx, y, id(f8), id(c_dim), TextAlign::TOP_CENTER, "KICKOFF IN");
+          txt(cx, y + 9, id(f16), id(c_amber), TextAlign::TOP_CENTER, big);
+          txt(cx, y + 23, id(f8), id(c_dim), TextAlign::TOP_CENTER, unit);
+          y += 33;
+        }
+        txt(cx, y, id(f8), soon ? id(c_white) : id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
+        if (!soon) txt(cx, y + 9, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
       }
       if (card == C_BEARS) {
