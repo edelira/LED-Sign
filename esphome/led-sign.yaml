@@ -3,27 +3,36 @@
 # Panels get 5V from the MEAN WELL through their own red/black leads; leave
 # the Matrix Portal's screw terminals empty while it's on USB-C.
 #
-# The sign only draws. Home Assistant (packages/led_sign.yaml in the HA repo)
-# fetches weather, planes and Amtrak, does the math, and pushes results here.
+# The sign only draws. Home Assistant (packages/led_sign*.yaml in the HA repo)
+# fetches weather, planes, trains and scores and does the math.
 # The clock comes from network time with Home Assistant as a backup.
 #
-# Actions HA calls (esphome.led_sign_<name>):
-#   show_message      line1, line2, seconds
-#   show_timer        label, remaining, duration   (seconds)
-#   clear_timer
-#   show_train        company, name, train_number, westbound, dest, late, seconds
-#   show_plane        flight, aircraft, route, airline, altitude, rate, speed,
-#                     track, dx, dy, radius        (dx/dy/radius in miles)
-#   clear_plane
-#   show_now_playing  title, artist, source, art_url
-#   clear_now_playing
-#   show_game         game_state (pre/in/post), kickoff, opponent, at_home,
-#                     us_score, opp_score, status, down_text, possession,
-#                     channel, us_color, us_alt, opp_color, opp_alt
-#   clear_game
+# Nothing is pushed: the sign reads its screens from HA sensors, so a
+# rebooted sign catches up by itself and HA needs no "send to sign"
+# automations. Each sensor is "none" when there is nothing to show.
+#   sensor.led_sign_train        COMPANY|NAME|NUMBER|W/E|DEST|LATE|UNTIL_TS|PASS_TS|MPH
+#   sensor.led_sign_plane        FLIGHT|TYPE|ROUTE|AIRLINE|ALT|RATE|SPEED|TRACK|DX|DY|RADIUS
+#   sensor.led_sign_timer        LABEL|END_TS|DURATION
+#   sensor.led_sign_leave        TITLE|AT|LEAVE_TS|START_TS|DRIVE|TRAFFIC
+#   sensor.led_sign_now_playing  TITLE|ARTIST   (attribute art_url)
+#   sensor.led_sign_bears_game   the ESPN summary, held back on the sign by
+#                                input_number.led_sign_bears_delay (spoilers)
+#   sensor.led_sign_alerts       see below
+#   sensor.led_sign_theme        KEY|LABEL|DAYS (month theme + holiday countdown) or none
+#   sensor.led_sign_sky          WIND_MPH|WIND_FROM_DEG|CLOUD_PCT|SUN|MOON (weather background)
+# One action is left for one-off messages: esphome.led_sign_show_message
+# (line1, line2, seconds).
+#
+# Alerts: sensor.led_sign_alerts
+# ("TITLE|DETAIL|ICON;TITLE|DETAIL|ICON" or "none", up to 4). A new alert
+# takes the whole sign for 10 s; after that each one is a card on the clock
+# screen (a tag on the music screen) until HA drops it from the list.
+# Icons: washer (aqua, sparkling), dryer (orange, tumbling), door (red,
+# dripping); anything else gets an amber "!". Adding an alert with one of
+# these icons is a change in HA only (packages/led_sign.yaml).
 #
 # Full-screen moments, in priority order: timer's last minute / TIME'S UP,
-# message, train passing, touchdown, scoreboard after a score, final score,
+# message, new alert, train passing, leave-by countdown, touchdown, scoreboard after a score, final score,
 # plane overhead. Otherwise the screen is shared: music (or the clock and
 # weather), with a timer bar on top while a timer runs and a Bears strip
 # along the bottom during the game.
@@ -79,158 +88,6 @@ api:
             id(msg_line1) = line1;
             id(msg_line2) = line2;
             id(msg_until) = id(sntp_time).now().timestamp + (seconds > 0 ? seconds : 30);
-    - action: show_timer
-      variables:
-        label: string
-        remaining: int
-        duration: int
-      then:
-        - lambda: |-
-            id(timer_label) = label.empty() ? std::string("TIMER") : label;
-            id(timer_end) = id(sntp_time).now().timestamp + remaining;
-            id(timer_duration) = duration > 0 ? duration : remaining;
-    - action: clear_timer
-      then:
-        - lambda: 'id(timer_end) = 0;'
-    - action: show_train
-      variables:
-        company: string
-        name: string
-        train_number: int
-        westbound: bool
-        dest: string
-        late: int
-        seconds: int
-      then:
-        - lambda: |-
-            // A new train (not a refresh of the one showing) restarts the
-            // full-width entrance animation.
-            if (id(tr_until) <= id(sntp_time).now().timestamp || train_number != id(tr_number))
-              id(tr_start) = millis();
-            id(tr_operator) = company;
-            id(tr_name) = name;
-            id(tr_number) = train_number;
-            id(tr_west) = westbound;
-            id(tr_dest) = dest;
-            id(tr_late) = late;
-            id(tr_until) = id(sntp_time).now().timestamp + (seconds > 0 ? seconds : 60);
-    - action: show_plane
-      variables:
-        flight: string
-        aircraft: string
-        route: string
-        airline: string
-        altitude: int
-        rate: int
-        speed: float
-        track: float
-        dx: float
-        dy: float
-        radius: float
-      then:
-        - lambda: |-
-            if (flight != id(pl_flight)) id(pl_trail).clear();
-            id(pl_flight) = flight;
-            id(pl_type) = aircraft;
-            id(pl_route) = route;
-            id(pl_airline) = airline;
-            id(pl_alt) = altitude;
-            id(pl_rate) = rate;
-            id(pl_gs) = speed;
-            id(pl_track) = track;
-            id(pl_dx) = dx;
-            id(pl_dy) = dy;
-            id(pl_radius) = radius > 0 ? radius : 1.5f;
-            id(pl_trail).push_back({dx, dy});
-            if (id(pl_trail).size() > 8) id(pl_trail).erase(id(pl_trail).begin());
-            id(pl_last_seen) = id(sntp_time).now().timestamp;
-            id(pl_ms) = millis();
-    - action: clear_plane
-      then:
-        - lambda: |-
-            id(pl_last_seen) = 0;
-            id(pl_flight).clear();
-    - action: show_now_playing
-      variables:
-        title: string
-        artist: string
-        source: string
-        art_url: string
-      then:
-        - lambda: |-
-            id(np_title) = title;
-            id(np_artist) = artist;
-            id(np_source) = source;
-            id(np_active) = true;
-        - if:
-            condition:
-              lambda: 'return art_url != id(np_art_url);'
-            then:
-              - lambda: |-
-                  id(np_art_url) = art_url;
-                  id(np_art_ok) = false;
-              - if:
-                  condition:
-                    lambda: 'return !art_url.empty();'
-                  then:
-                    - online_image.set_url:
-                        id: album_art
-                        url: !lambda 'return art_url;'
-                    - component.update: album_art
-    - action: clear_now_playing
-      then:
-        - lambda: 'id(np_active) = false;'
-    # Bears game (HA, from ESPN). Score changes trigger the touchdown /
-    # scoreboard screens; the end of a game triggers the final-score screen.
-    - action: show_game
-      variables:
-        game_state: string
-        kickoff: string
-        opponent: string
-        at_home: bool
-        us_score: int
-        opp_score: int
-        status: string
-        down_text: string
-        possession: int
-        channel: string
-        us_color: string
-        us_alt: string
-        opp_color: string
-        opp_alt: string
-      then:
-        - lambda: |-
-            const int64_t t = id(sntp_time).now().timestamp;
-            if (game_state == "in" && id(g_state) == "in" && opponent == id(g_opp)) {
-              if (us_score - id(g_us) >= 6) {
-                id(g_td_until) = t + 10;
-                id(g_b1_until) = t + 25;
-              } else if (us_score != id(g_us) || opp_score != id(g_them)) {
-                id(g_b1_until) = t + 15;
-              }
-            }
-            if (game_state == "post" && id(g_state) == "in") id(g_b6_until) = t + 900;
-            id(g_state) = game_state;
-            id(g_kick) = kickoff;
-            id(g_opp) = opponent;
-            id(g_home) = at_home;
-            id(g_us) = us_score;
-            id(g_them) = opp_score;
-            id(g_status) = status;
-            id(g_down) = down_text;
-            id(g_poss) = possession;
-            id(g_channel) = channel;
-            id(g_us_c) = us_color;
-            id(g_us_a) = us_alt;
-            id(g_opp_c) = opp_color;
-            id(g_opp_a) = opp_alt;
-    - action: clear_game
-      then:
-        - lambda: |-
-            id(g_state).clear();
-            id(g_td_until) = 0;
-            id(g_b1_until) = 0;
-            id(g_b6_until) = 0;
 
 ota:
   - platform: esphome
@@ -296,7 +153,39 @@ globals:
   - id: timer_duration
     type: int
     initial_value: '0'
-  # Plane overhead (pushed from HA)
+  # Alerts (read from HA's sensor.led_sign_alerts): {title, detail, icon} each
+  - id: al_list
+    type: std::vector<std::vector<std::string>>
+  - id: al_ready       # false until the first list after boot (no flash for old alerts)
+    type: bool
+    initial_value: 'false'
+  - id: al_flash_1
+    type: std::string
+  - id: al_flash_2
+    type: std::string
+  - id: al_flash_icon
+    type: std::string
+  - id: al_flash_until
+    type: int64_t
+    initial_value: '0'
+  # Leave-by countdown (read from HA)
+  - id: lv_title
+    type: std::string
+  - id: lv_at          # event start as text, e.g. "8:00"
+    type: std::string
+  - id: lv_leave
+    type: int64_t
+    initial_value: '0'
+  - id: lv_start       # 0 = nothing to show
+    type: int64_t
+    initial_value: '0'
+  - id: lv_drive       # minutes with live traffic
+    type: int
+    initial_value: '0'
+  - id: lv_traffic     # minutes traffic adds over a normal drive
+    type: int
+    initial_value: '0'
+  # Plane overhead (read from HA)
   - id: pl_flight
     type: std::string
   - id: pl_type
@@ -334,7 +223,7 @@ globals:
     initial_value: '0'
   - id: pl_trail
     type: std::vector<std::pair<float, float>>
-  # Train passing (pushed from HA)
+  # Train passing (read from HA)
   - id: tr_operator
     type: std::string
   - id: tr_name
@@ -356,7 +245,13 @@ globals:
   - id: tr_start       # millis() when the current train arrived (animation clock)
     type: uint32_t
     initial_value: '0'
-  # Now playing (pushed from HA)
+  - id: tr_pass_ms     # millis() when the front passes the house (0: old format, no timing)
+    type: int64_t
+    initial_value: '0'
+  - id: tr_mph         # speed past the house
+    type: float
+    initial_value: '40'
+  # Now playing (read from HA)
   - id: np_active
     type: bool
     initial_value: 'false'
@@ -371,7 +266,13 @@ globals:
   - id: np_art_ok
     type: bool
     initial_value: 'false'
-  # Bears game (pushed from HA)
+  - id: np_off_at      # music stopped: take the screen down at this time (0 = no)
+    type: int64_t
+    initial_value: '0'
+  # Bears updates waiting out the spoiler delay: {apply at, ESPN summary}
+  - id: g_queue
+    type: std::vector<std::pair<int64_t, std::string>>
+  # Bears game (read from HA)
   - id: g_state   # "pre", "in", "post", or empty = no game today
     type: std::string
   - id: g_kick
@@ -413,6 +314,32 @@ globals:
   - id: g_b6_until
     type: int64_t
     initial_value: '0'
+  # Month theme (sensor.led_sign_theme): "nov", "dec", ... or empty = none
+  - id: th_key
+    type: std::string
+  - id: th_label
+    type: std::string
+  - id: th_days        # days to the holiday, -1 = no countdown
+    type: int
+    initial_value: '-1'
+  # Weather background (sensor.led_sign_sky)
+  - id: sky_wind       # mph
+    type: float
+    initial_value: '0'
+  - id: sky_from       # wind direction (where it blows from), degrees; -1 = unknown
+    type: float
+    initial_value: '-1'
+  - id: sky_cloud      # cloud cover %, -1 = unknown
+    type: float
+    initial_value: '-1'
+  - id: sky_sun        # 0 sunrise .. 1 sunset, -1 night
+    type: float
+    initial_value: '-1'
+  - id: sky_moon       # Moon integration phase, e.g. "waxing_crescent" (empty = unknown)
+    type: std::string
+  - id: fx_fast        # background animating: redraw at 25 fps
+    type: bool
+    initial_value: 'false'
 
 switch:
   - platform: template
@@ -439,6 +366,18 @@ switch:
     name: "Show trains"
     id: show_trains
     icon: mdi:train
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    name: "Show themes"
+    id: show_themes
+    icon: mdi:palette
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    name: "Weather background"
+    id: wx_background
+    icon: mdi:weather-partly-snowy-rainy
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
 
@@ -499,6 +438,11 @@ sensor:
     internal: true
     on_value:
       - lambda: 'if (!std::isnan(x)) id(wx_lvl) = (int) x;'
+  # Seconds to hold Bears updates back so the sign doesn't beat the TV.
+  - platform: homeassistant
+    id: ha_bears_delay
+    entity_id: input_number.led_sign_bears_delay
+    internal: true
   # Tomorrow's forecast (evening card)
   - platform: homeassistant
     id: ha_tm_hi
@@ -550,22 +494,326 @@ text_sensor:
           };
           for (const auto &w : table)
             if (x == w.ha) { id(tm_label) = w.label; id(tm_code) = w.code; break; }
+  # Month theme: KEY|LABEL|DAYS or none (packages/led_sign_themes.yaml).
+  - platform: homeassistant
+    id: ha_theme
+    entity_id: sensor.led_sign_theme
+    internal: true
+    on_value:
+      - lambda: |-
+          if (x == "unknown" || x == "unavailable" || x.empty()) return;
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          id(th_key) = p[0] == "none" ? "" : p[0];
+          id(th_label) = p.size() > 1 ? p[1] : "";
+          id(th_days) = p.size() > 2 && !p[2].empty() ? atoi(p[2].c_str()) : -1;
+  # Weather background: WIND_MPH|WIND_FROM_DEG|CLOUD_PCT|SUN|MOON
+  - platform: homeassistant
+    id: ha_sky
+    entity_id: sensor.led_sign_sky
+    internal: true
+    on_value:
+      - lambda: |-
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          if (p.size() < 4) return;      // unknown / unavailable: keep the last
+          id(sky_wind) = atof(p[0].c_str());
+          id(sky_from) = atof(p[1].c_str());
+          id(sky_cloud) = atof(p[2].c_str());
+          id(sky_sun) = atof(p[3].c_str());
+          id(sky_moon) = p.size() > 4 ? p[4] : "";
+  # What needs attention right now, worked out in HA:
+  # "TITLE|DETAIL|ICON;..." or "none". See the note at the top.
+  - platform: homeassistant
+    id: ha_alerts
+    entity_id: sensor.led_sign_alerts
+    internal: true
+    on_value:
+      - lambda: |-
+          // HA restarting: keep what's showing.
+          if (x == "unavailable" || x == "unknown") return;
+          std::vector<std::vector<std::string>> list;
+          if (x != "none") {
+            size_t a = 0;
+            while (a < x.size() && list.size() < 4) {
+              size_t b = x.find(';', a);
+              if (b == std::string::npos) b = x.size();
+              // One alert: up to three fields split on "|".
+              std::vector<std::string> f;
+              size_t p = a;
+              while (f.size() < 3) {
+                size_t q = x.find('|', p);
+                if (q == std::string::npos || q > b || f.size() == 2) q = b;
+                f.push_back(x.substr(p, q - p));
+                if (q >= b) break;
+                p = q + 1;
+              }
+              f.resize(3);
+              if (!f[0].empty()) list.push_back(f);
+              a = b + 1;
+            }
+          }
+          // An alert that wasn't in the last list gets the full screen for 10 s.
+          if (id(al_ready)) {
+            for (const auto &n : list) {
+              bool had = false;
+              for (const auto &o : id(al_list)) had = had || o == n;
+              if (!had) {
+                id(al_flash_1) = n[0];
+                id(al_flash_2) = n[1];
+                id(al_flash_icon) = n[2];
+                id(al_flash_until) = id(sntp_time).now().timestamp + 10;
+                break;
+              }
+            }
+          }
+          id(al_ready) = true;
+          id(al_list) = list;
+  # ---- Screens read from HA. "none" = nothing to show; unavailable /
+  # unknown (HA restarting) are ignored so what's on screen stays. ----
+  # Train passing: COMPANY|NAME|NUMBER|W/E|DEST|LATE|UNTIL_TS|PASS_TS|MPH
+  # (PASS_TS / MPH are optional: without them the old 125 px/s entrance runs.)
+  - platform: homeassistant
+    id: ha_train
+    entity_id: sensor.led_sign_train
+    internal: true
+    on_value:
+      - lambda: |-
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          const int64_t now = id(sntp_time).now().timestamp;
+          // "none" for a timed train: HA dropped it (its GPS is past the
+          // house, or its window is over). If the animated train hasn't
+          // reached the sign yet, end the screen now; one already crossing
+          // finishes by itself.
+          if (x == "none" && id(tr_pass_ms) > 0) {
+            if ((int64_t) millis() < id(tr_pass_ms) - (int64_t) (96000.0f / (id(tr_mph) * 1.19f)))
+              id(tr_until) = std::min(id(tr_until), now);
+            return;
+          }
+          if (p.size() < 7) return;      // the train on screen runs out by itself
+          const int number = atoi(p[2].c_str());
+          // A new train (not a refresh of the one showing) restarts the
+          // full-width entrance animation.
+          const bool fresh = id(tr_until) <= now || number != id(tr_number);
+          if (fresh) id(tr_start) = millis();
+          if (p.size() >= 9 && atoll(p[7].c_str()) > 0) {
+            // Pass time on the millis() clock. Once the train is on screen
+            // it keeps its timing, so a refreshed prediction can't make it jump.
+            const int64_t pass_ms = (int64_t) millis() + (atoll(p[7].c_str()) - now) * 1000;
+            const float mph = std::max(10.0f, std::min(90.0f, (float) atof(p[8].c_str())));
+            // On screen = the front has reached the sign's edge (half a sign,
+            // 96 px, before the middle) at 1.19 px/s per mph.
+            const bool visible = !fresh && id(tr_pass_ms) > 0 &&
+                (int64_t) millis() >= id(tr_pass_ms) - (int64_t) (96000.0f / (id(tr_mph) * 1.19f));
+            if (!visible) { id(tr_pass_ms) = pass_ms; id(tr_mph) = mph; }
+          } else {
+            id(tr_pass_ms) = 0;
+          }
+          id(tr_operator) = p[0];
+          id(tr_name) = p[1];
+          id(tr_number) = number;
+          id(tr_west) = p[3] == "W";
+          id(tr_dest) = p[4];
+          id(tr_late) = atoi(p[5].c_str());
+          if (id(tr_pass_ms) > 0) {
+            // Timed: on screen until the animated train has crossed (the
+            // train screen ends it right then); this is only the backstop.
+            // Sizes as on the train screen: loco 57 px, cars 69 px + 2 px gap.
+            const int trainL = 57 + (p[0] == "METRA" ? 7 : 5) * 71;
+            const int64_t cross = (int64_t) ((96 + trainL) / (id(tr_mph) * 1.19f)) + 2;
+            id(tr_until) = now + (id(tr_pass_ms) - (int64_t) millis()) / 1000 + cross;
+          } else {
+            // Old format: at least 15 s on screen.
+            id(tr_until) = std::max((int64_t) atoll(p[6].c_str()), now + 15);
+          }
+  # Plane overhead: FLIGHT|TYPE|ROUTE|AIRLINE|ALT|RATE|SPEED|TRACK|DX|DY|RADIUS
+  # (dx/dy/radius in miles), refreshed every 10 s while a plane is in range.
+  - platform: homeassistant
+    id: ha_plane
+    entity_id: sensor.led_sign_plane
+    internal: true
+    on_value:
+      - lambda: |-
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          if (p.size() < 11) {
+            if (x == "none") {
+              id(pl_last_seen) = 0;
+              id(pl_flight).clear();
+            }
+            return;
+          }
+          const float dx = atof(p[8].c_str()), dy = atof(p[9].c_str()), radius = atof(p[10].c_str());
+          if (p[0] != id(pl_flight)) id(pl_trail).clear();
+          id(pl_flight) = p[0];
+          id(pl_type) = p[1];
+          id(pl_route) = p[2];
+          id(pl_airline) = p[3];
+          id(pl_alt) = atoi(p[4].c_str());
+          id(pl_rate) = atoi(p[5].c_str());
+          id(pl_gs) = atof(p[6].c_str());
+          id(pl_track) = atof(p[7].c_str());
+          id(pl_dx) = dx;
+          id(pl_dy) = dy;
+          id(pl_radius) = radius > 0 ? radius : 1.5f;
+          id(pl_trail).push_back({dx, dy});
+          if (id(pl_trail).size() > 8) id(pl_trail).erase(id(pl_trail).begin());
+          id(pl_last_seen) = id(sntp_time).now().timestamp;
+          id(pl_ms) = millis();
+  # Kitchen timer: LABEL|END_TS|DURATION. The sign counts down by itself and
+  # shows TIME'S UP for a minute, so "none" only clears a timer that still
+  # had time on it (cancelled early).
+  - platform: homeassistant
+    id: ha_timer
+    entity_id: sensor.led_sign_timer
+    internal: true
+    on_value:
+      - lambda: |-
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          const int64_t now = id(sntp_time).now().timestamp;
+          if (p.size() < 3) {
+            if (x == "none" && id(timer_end) > now + 5) id(timer_end) = 0;
+            return;
+          }
+          const int64_t end = atoll(p[1].c_str());
+          const int duration = atoi(p[2].c_str());
+          id(timer_label) = p[0].empty() ? std::string("TIMER") : p[0];
+          id(timer_end) = end;
+          id(timer_duration) = duration > 0 ? duration : (int) (end - now);
+  # Leave-by countdown: TITLE|AT|LEAVE_TS|START_TS|DRIVE|TRAFFIC (unix
+  # seconds, minutes). HA works out the drive and when to leave; the sign
+  # counts down to leave_ts on its own and stops at start_ts.
+  - platform: homeassistant
+    id: ha_leave
+    entity_id: sensor.led_sign_leave
+    internal: true
+    on_value:
+      - lambda: |-
+          std::vector<std::string> p;
+          for (size_t a = 0;;) {
+            const size_t b = x.find('|', a);
+            p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+            if (b == std::string::npos) break;
+            a = b + 1;
+          }
+          if (p.size() < 6) {
+            if (x == "none") id(lv_start) = 0;
+            return;
+          }
+          id(lv_title) = p[0];
+          id(lv_at) = p[1];
+          id(lv_leave) = atoll(p[2].c_str());
+          id(lv_start) = atoll(p[3].c_str());
+          id(lv_drive) = atoi(p[4].c_str());
+          id(lv_traffic) = atoi(p[5].c_str());
+  # Now playing on the kitchen speakers: TITLE|ARTIST. The screen stays up
+  # 15 s after the music stops (pauses between tracks).
+  - platform: homeassistant
+    id: ha_np
+    entity_id: sensor.led_sign_now_playing
+    internal: true
+    on_value:
+      - lambda: |-
+          if (x == "unavailable" || x == "unknown") return;
+          if (x == "none" || x.empty()) {
+            if (id(np_active) && id(np_off_at) == 0) id(np_off_at) = id(sntp_time).now().timestamp + 15;
+            return;
+          }
+          const size_t bar = x.find('|');
+          id(np_title) = x.substr(0, bar);
+          id(np_artist) = bar == std::string::npos ? std::string() : x.substr(bar + 1);
+          id(np_source) = "KITCHEN";
+          id(np_active) = true;
+          id(np_off_at) = 0;
+  # Album art for the track above: a URL the sign downloads itself, "-" when
+  # the track has none, empty when nothing is playing (the last art stays).
+  - platform: homeassistant
+    id: ha_np_art
+    entity_id: sensor.led_sign_now_playing
+    attribute: art_url
+    internal: true
+    on_value:
+      - if:
+          condition:
+            lambda: 'return !x.empty() && x != "unavailable" && x != "unknown" && x != "None" && x != id(np_art_url);'
+          then:
+            - lambda: |-
+                id(np_art_url) = x;
+                id(np_art_ok) = false;
+            - if:
+                condition:
+                  lambda: 'return x != "-";'
+                then:
+                  - online_image.set_url:
+                      id: album_art
+                      url: !lambda 'return x;'
+                  - component.update: album_art
+  # Bears game: HA's ESPN summary, queued here for the spoiler delay and
+  # applied by the 1 s interval below.
+  # state|kickoff|opponent|H/A|chi_score|opp_score|status|down|possession
+  # |channel|chi_color|chi_alt|opp_color|opp_alt|kickoff_ts   (or none)
+  - platform: homeassistant
+    id: ha_bears
+    entity_id: sensor.led_sign_bears_game
+    internal: true
+    on_value:
+      - lambda: |-
+          if (x == "unavailable" || x == "unknown" || x.empty()) return;
+          // Live and final scores wait out the delay; previews and "none" don't.
+          const bool hold = x.rfind("in|", 0) == 0 || x.rfind("post|", 0) == 0;
+          const float d = id(ha_bears_delay).state;
+          const int64_t at = id(sntp_time).now().timestamp + (hold && !std::isnan(d) ? (int) d : 0);
+          if (id(g_queue).size() >= 16) id(g_queue).erase(id(g_queue).begin());
+          id(g_queue).push_back({at, x});
   - platform: debug
     reset_reason:
       name: "Last restart reason"
 
 binary_sensor:
   # On from 6 PM the night before pickup until the bins are marked out
-  # (HA's "Trash night reminder" automation).
+  # (HA's "Trash - Night-before reminder" automation).
   - platform: homeassistant
     id: ha_trash
     entity_id: input_boolean.trash_reminder
+    internal: true
+  # Someone in the kitchen or living room (the sign dims when not): the
+  # moving weather background only runs while it's on.
+  - platform: homeassistant
+    id: ha_room
+    entity_id: binary_sensor.kitchen_or_living_room_occupied
     internal: true
 
 image:
   - platform: online_image
     id: album_art
-    url: "http://localhost/none.jpg"   # replaced by show_now_playing
+    url: "http://localhost/none.jpg"   # replaced by the now-playing art URL
     format: JPEG
     type: RGB565
     resize: 64x64
@@ -697,15 +945,69 @@ color:
     blue_int: 80
 
 # Redraw the screen every 80 ms (smooth scrolling), or every 40 ms (25 fps)
-# while the train animation is on. The panels themselves refresh at
+# while the train animation or the weather background is on. The panels themselves refresh at
 # min_refresh_rate.
 interval:
   - interval: 40ms
     then:
       - lambda: |-
           static uint8_t tick = 0;
-          bool animating = id(show_trains).state && id(tr_until) > id(sntp_time).now().timestamp;
+          bool animating = (id(show_trains).state && id(tr_until) > id(sntp_time).now().timestamp) || id(fx_fast);
           if (animating || ++tick % 2 == 0) id(sign).update();
+  - interval: 1s
+    then:
+      - lambda: |-
+          const int64_t t = id(sntp_time).now().timestamp;
+          // Music stopped 15 s ago: back to the clock.
+          if (id(np_off_at) > 0 && t >= id(np_off_at)) {
+            id(np_active) = false;
+            id(np_off_at) = 0;
+          }
+          // Bears updates whose spoiler delay is over, oldest first. Score
+          // changes trigger the touchdown / scoreboard screens; the end of
+          // a game triggers the final-score screen.
+          while (!id(g_queue).empty() && id(g_queue).front().first <= t) {
+            const std::string x = id(g_queue).front().second;
+            id(g_queue).erase(id(g_queue).begin());
+            std::vector<std::string> p;
+            for (size_t a = 0;;) {
+              const size_t b = x.find('|', a);
+              p.push_back(x.substr(a, b == std::string::npos ? b : b - a));
+              if (b == std::string::npos) break;
+              a = b + 1;
+            }
+            if (p.size() < 15) {          // "none": no game today
+              id(g_state).clear();
+              id(g_td_until) = 0;
+              id(g_b1_until) = 0;
+              id(g_b6_until) = 0;
+              continue;
+            }
+            const int us_score = atoi(p[4].c_str()), opp_score = atoi(p[5].c_str());
+            if (p[0] == "in" && id(g_state) == "in" && p[2] == id(g_opp)) {
+              if (us_score - id(g_us) >= 6) {
+                id(g_td_until) = t + 10;
+                id(g_b1_until) = t + 25;
+              } else if (us_score != id(g_us) || opp_score != id(g_them)) {
+                id(g_b1_until) = t + 15;
+              }
+            }
+            if (p[0] == "post" && id(g_state) == "in") id(g_b6_until) = t + 900;
+            id(g_state) = p[0];
+            id(g_kick) = p[1];
+            id(g_opp) = p[2];
+            id(g_home) = p[3] == "H";
+            id(g_us) = us_score;
+            id(g_them) = opp_score;
+            id(g_status) = p[6];
+            id(g_down) = p[7];
+            id(g_poss) = atoi(p[8].c_str());
+            id(g_channel) = p[9];
+            id(g_us_c) = p[10];
+            id(g_us_a) = p[11];
+            id(g_opp_c) = p[12];
+            id(g_opp_a) = p[13];
+          }
 
 display:
   - platform: hub75
@@ -964,6 +1266,94 @@ display:
           for (int i = -3; i <= 3; i += 3) it.draw_pixel_at(cx + i, cy + 6, Color(255, 255, 255));
       };
 
+      // ---- Alert icons (alerts come from HA's sensor.led_sign_alerts) ----
+      // One colour per alert: aqua washer, orange dryer, red door; amber otherwise.
+      auto alert_color = [&](const std::string &kind) -> Color {
+        if (kind == "washer") return Color(0, 190, 255);
+        if (kind == "dryer") return Color(255, 120, 20);
+        if (kind == "door") return Color(255, 45, 40);
+        return id(c_amber);
+      };
+      auto has_icon = [](const std::string &kind) { return kind == "washer" || kind == "dryer" || kind == "door"; };
+      auto dimc = [](Color c, float b) {
+        b = b < 0 ? 0 : (b > 1 ? 1 : b);
+        return Color((uint8_t) (c.r * b), (uint8_t) (c.g * b), (uint8_t) (c.b * b));
+      };
+      // Neon-outline front-loader in the alert's colour, 26x29 px at k = 1
+      // (k = 2 on the full-screen flash). Animated from millis().
+      // hollow: outline only, so a theme / weather background shows through.
+      auto machine = [&](int x, int y, int k, const std::string &kind, bool hollow = false) {
+        const float t = millis() / 1000.0f, tau = 6.2831853f;
+        const Color acc = alert_color(kind), soft(240, 240, 255), black(0, 0, 0);
+        auto R = [&](int a, int b, int w, int h, Color c) { it.filled_rectangle(x + a * k, y + b * k, w * k, h * k, c); };
+        auto C = [&](int a, int b, int r, Color c) { it.filled_circle(x + a * k, y + b * k, r * k, c); };
+        if (hollow) {
+          R(0, 0, 26, 1, acc); R(0, 27, 26, 1, acc); R(0, 0, 1, 28, acc); R(25, 0, 1, 28, acc);
+        } else {
+          R(0, 0, 26, 28, acc);                  // outline ...
+          R(1, 1, 24, 26, dimc(acc, 0.10f));     // ... around a dark body
+        }
+        R(1, 5, 24, 1, acc);                     // control panel line
+        R(3, 2, 2, 2, soft); R(7, 2, 2, 2, dimc(acc, 0.6f)); R(17, 2, 6, 2, dimc(acc, 0.6f));
+        R(3, 28, 3, 1, dimc(acc, 0.5f)); R(20, 28, 3, 1, dimc(acc, 0.5f));
+        C(13, 17, 8, acc);                       // door ring
+        if (kind == "washer") {
+          C(13, 17, 6, Color(0, 25, 70));
+          R(8, 19, 4, 3, Color(255, 70, 90)); R(11, 18, 4, 4, Color(255, 210, 60)); R(14, 20, 4, 2, Color(60, 230, 120));
+          // Glint sweeping across the glass
+          const float g = frac(t / 1.5f) * 20 - 4;
+          for (int j = -6; j <= 6; j++) {
+            const float gx = 7 + g - j * 0.6f;
+            if ((gx - 13) * (gx - 13) + j * j <= 36) R((int) lroundf(gx), 17 + j, 1, 1, soft);
+          }
+          // Sparkles popping on the machine and just off its corners
+          static const int8_t spots[8][2] = {{4, 9}, {21, 12}, {5, 23}, {22, 24}, {12, 8}, {-4, 6}, {30, 18}, {-5, 22}};
+          static const int8_t arm[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+          for (int i = 0; i < 8; i++) {
+            const float b = sinf(tau * (t / 1.5f + i * 0.37f));
+            const int sx = spots[i][0], sy = spots[i][1];
+            if (b <= 0.2f) continue;
+            R(sx, sy, 1, 1, dimc(soft, b));
+            if (b > 0.6f) for (auto &d : arm) R(sx + d[0], sy + d[1], 1, 1, dimc(soft, b * 0.6f));
+            if (b > 0.9f) for (auto &d : arm) R(sx + 2 * d[0], sy + 2 * d[1], 1, 1, dimc(acc, 0.7f));
+          }
+        } else if (kind == "dryer") {
+          const float b = 0.65f + 0.35f * sinf(tau * t / 1.5f);
+          C(13, 17, 6, dimc(Color(255, 70, 0), b));
+          C(13, 17, 3, dimc(Color(255, 190, 40), b));
+          const Color cloth[3] = {soft, Color(0, 220, 255), Color(60, 230, 120)};   // tumbling clothes
+          for (int i = 0; i < 3; i++) {
+            const float a = tau * (t / 3 + i / 3.0f);
+            R(12 + (int) lroundf(4 * cosf(a)), 16 + (int) lroundf(4 * sinf(a)), 2, 2, cloth[i]);
+          }
+          for (int sx = -4; sx <= 29; sx += 33)                                       // heat rising
+            for (int j = 0; j < 20; j++)
+              if ((j + (int) (t * 8)) % 6 < 4)
+                R(sx + (int) lroundf(sinf(j / 2.5f + tau * t / 1.5f)), 6 + j, 1, 1,
+                  dimc(j < 8 ? Color(255, 200, 40) : acc, 0.5f + j / 40.0f));
+        } else {
+          // Door left closed: dark damp drum, green specks, a drip, blinking "!".
+          C(13, 17, 6, Color(6, 10, 16));
+          static const int8_t mold[5][2] = {{10, 15}, {15, 19}, {12, 21}, {16, 14}, {9, 19}};
+          for (int i = 0; i < 5; i++)
+            R(mold[i][0], mold[i][1], 1, 1, dimc(Color(80, 255, 80), 0.5f + 0.5f * sinf(tau * (t / 1.5f + i * 0.2f))));
+          const Color water(0, 190, 255);
+          R(13, 24 + (int) (frac(t) * 4), 1, 2, water);
+          R(9, 29, 9, 1, water);
+          if (frac(t) < 0.6f) {
+            C(24, 2, 4, Color(255, 200, 40));
+            R(24, 0, 1, 3, black); R(24, 4, 1, 1, black);
+          }
+          return;
+        }
+        // Done: green check badge
+        C(23, 25, 4, Color(40, 230, 90));
+        for (int o = 0; o < (k > 1 ? 2 : 1); o++) {
+          it.line(x + 21 * k, y + 25 * k + o, x + 22 * k, y + 26 * k + o, black);
+          it.line(x + 22 * k, y + 26 * k + o, x + 25 * k, y + 23 * k + o, black);
+        }
+      };
+
       // ---- Timer: a bar along the top of the shared screen, then full
       // screen for the last minute and TIME'S UP ----
       bool tbar = false;
@@ -1000,7 +1390,39 @@ display:
         return;
       }
 
+      // ---- New alert from HA's list: full screen for 10 s. A marching
+      // dashed frame in the alert's colour, its icon double size on the
+      // left panel, title in the colour, detail in white. ----
+      if (id(al_flash_until) > ts) {
+        const std::string &kind = id(al_flash_icon);
+        const Color acc = alert_color(kind);
+        const bool ic = wide && has_icon(kind);
+        const int per = 2 * (W + 64) - 4, shift = (millis() / 62) % 8;
+        for (int i = 0; i < per; i++) {
+          if ((i + 8 - shift) % 8 >= 4) continue;
+          int x, y;
+          if (i < W) { x = i; y = 0; }
+          else if (i < W + 63) { x = W - 1; y = i - W + 1; }
+          else if (i < 2 * W + 62) { x = W - 2 - (i - W - 63); y = 63; }
+          else { x = 0; y = 62 - (i - 2 * W - 62); }
+          it.draw_pixel_at(x, y, acc);
+        }
+        if (ic) machine(12, 3, 2, kind);
+        const int tx = ic ? 134 : W / 2;
+        it.print(tx, 22, id(f16), acc, TextAlign::CENTER, id(al_flash_1).c_str());
+        it.print(tx, 44, id(f16), id(c_white), TextAlign::CENTER, id(al_flash_2).c_str());
+        return;
+      }
+
       // ---- Train passing ----
+      // A timed train whose animation has crossed the sign is done: back to
+      // the normal screens in this same frame. (Same sizes as the drawing below.)
+      if (id(tr_pass_ms) > 0 && id(tr_until) > ts) {
+        const int cars = id(tr_operator) == "METRA" ? 7 : 5;
+        const int trainL = 24 * 12 / 5 + cars * (24 * 29 / 10 + 2);
+        const float pxms = id(tr_mph) * 1.19f / 1000.0f;
+        if ((int64_t) millis() >= id(tr_pass_ms) + (int64_t) ((W / 2 + trainL) / pxms)) id(tr_until) = 0;
+      }
       if (id(show_trains).state && id(tr_until) > ts) {
         const bool wide = W >= 192;
         const int x0 = wide ? 70 : 2, xr = W - 2;
@@ -1008,11 +1430,16 @@ display:
         const bool left = id(tr_west);           // westbound runs right to left
         const float phase = el * 0.0225f;        // wheel spin
 
-        // Colours by operator: Amtrak silver/blue/red, freight orange.
+        // Colours by operator: Amtrak silver/blue/red, freight orange, Metra
+        // blue locomotive with silver bi-level (gallery) cars.
+        const bool metra = id(tr_operator) == "METRA";
         Color body(170, 175, 185), st1(30, 80, 200), st2(220, 30, 40);
         if (id(tr_operator) == "FREIGHT") { body = Color(230, 100, 20); st1 = Color(20, 20, 20); st2 = Color(255, 200, 40); }
-        const Color glass(110, 160, 230), dark(25, 30, 45), wheel(60, 60, 60);
-        const Color rail(90, 90, 90), tie(60, 40, 25), lamp(255, 220, 60);
+        Color glass(110, 160, 230), locoBody = body, locoSt1 = st1;
+        if (metra) { body = Color(165, 170, 180); st1 = Color(20, 70, 200); glass = Color(40, 55, 80);
+                     locoBody = Color(20, 70, 200); locoSt1 = Color(165, 170, 180); }
+        const Color dark(25, 30, 45), wheel(60, 60, 60);
+        const Color rail(90, 90, 90), tie(60, 40, 25), lamp(255, 220, 60), tail(230, 20, 20);
 
         // Drawing helpers, clipped by hand to [clip0, clip1).
         int clip0 = 0, clip1 = W;
@@ -1034,50 +1461,102 @@ display:
         auto car = [&](int x, int top, int L, int h) {
           box(x + 1, top, L - 2, 1, body);
           box(x, top + 1, L, h - 1, body);
+          if (metra) {
+            // Gallery car: upper and lower window rows, thin blue/red belt.
+            int ww = std::max(2, h / 6);
+            for (int wx = x + 3; wx < x + L - 3; wx += ww + 2) {
+              box(wx, top + h / 5, ww, ww, glass);
+              box(wx, top + h / 2, ww, ww, glass);
+            }
+            box(x, top + h / 2 + ww + 1, L, 1, st1);
+            box(x, top + h / 2 + ww + 2, L, 1, st2);
+            wheels(x, top, L, h);
+            return;
+          }
           int wy = top + std::max(2, h / 5), wh = std::max(2, h / 4), s = std::max(1, h / 8);
           for (int wx = x + 3; wx < x + L - 4; wx += std::max(4, h / 3)) box(wx, wy, std::max(2, h / 5), wh, glass);
           box(x, wy + wh + 1, L, s, st1);
           box(x, wy + wh + 1 + s, L, 1, st2);
           wheels(x, top, L, h);
         };
-        auto loco = [&](int x, int top, int L, int h) {
-          int nose = h / 2, s = std::max(1, h / 8);
+        // faceLeft: which end the nose is on (a Metra loco pushing an
+        // inbound train faces west, away from the direction of travel).
+        auto loco = [&](int x, int top, int L, int h, bool faceLeft, bool lead = true) {
+          int nose = metra ? h / 3 : h / 2, s = std::max(1, h / 8);
           for (int i = 0; i < L; i++) {
-            int d = left ? i : L - 1 - i;              // distance from the leading end
+            int d = faceLeft ? i : L - 1 - i;          // distance from the nose end
             int t = d < nose ? top + nose - d : top;   // sloped nose
-            box(x + i, t, 1, top + h - t, body);
+            box(x + i, t, 1, top + h - t, locoBody);
           }
           int cw = std::max(3, h / 3);
-          box(left ? x + nose - 1 : x + L - nose - cw + 1, top + h / 4 + 1, cw, std::max(2, h / 4), dark);
-          box(x, top + h * 3 / 5, L, s, st1);
+          box(faceLeft ? x + nose - 1 : x + L - nose - cw + 1, top + h / 4 + 1, cw, std::max(2, h / 4), metra ? glass : dark);
+          box(x, top + h * 3 / 5, L, s, locoSt1);
           box(x, top + h * 3 / 5 + s, L, 1, st2);
-          box(left ? x + 1 : x + L - 3, top + h - std::max(3, h / 4), 2, 2, lamp);
+          // Headlight when leading, red marker light when it's the back end.
+          box(faceLeft ? x + 1 : x + L - 3, top + h - std::max(3, h / 4), 2, 2, lead ? lamp : tail);
           wheels(x, top, L, h);
+        };
+        // Metra cab car: a gallery car with a driving cab on one end (flat
+        // front, windshield, headlights when leading, red markers when last).
+        auto cab = [&](int x, int top, int L, int h, bool cabLeft, bool lead) {
+          car(x, top, L, h);
+          int cw = std::max(3, h / 6), ex = cabLeft ? x : x + L - cw;
+          box(ex, top + 1, cw, h - 1, locoBody);                         // blue cab end
+          box(ex + (cabLeft ? 1 : 0), top + h / 5, cw - 1, std::max(2, h / 5), dark);   // windshield
+          int lx = cabLeft ? x : x + L - 2;
+          if (lead) {
+            box(lx, top + h - std::max(4, h / 4), 2, 2, lamp);
+            box(lx, top + 2, 2, 1, lamp);
+          } else {
+            box(lx, top + h - std::max(4, h / 4), 2, 2, tail);
+            box(lx, top + 2, 2, 1, tail);
+          }
         };
         auto track = [&](int y) {
           box(clip0, y, clip1 - clip0, 1, rail);
           for (int x = clip0; x < clip1; x += 5) box(x, y + 1, 1, 1, tie);
         };
 
-        // Entrance: a locomotive and three cars run across the whole sign.
-        const int h = 24, top = 30, cars = 3, gap = 2;
+        // Full-width train: a locomotive and its cars cross the whole sign.
+        // Metra: 7 cars (the cab car is the 7th); Amtrak and freight: 5.
+        // Timed trains (HA sent PASS_TS and MPH) move at the real speed, at
+        // the sign's scale (one 69 px car = an 85 ft car, so 1.19 px/s per
+        // mph), with the front at the middle of the sign as the real one
+        // passes the house; the screen ends as the last car leaves (above).
+        // Without timing: the old 125 px/s run right when the train arrives.
+        const int h = 24, top = 30, cars = metra ? 7 : 5, gap = 2;
         const int locoL = h * 12 / 5, carL = h * 29 / 10;
         const int trainL = locoL + cars * (carL + gap);
-        const int run = (int) (el * 0.125f);     // 125 px/s
-        if (wide && run < W + trainL) {
+        const bool timed = id(tr_pass_ms) > 0;
+        const float pxms = timed ? id(tr_mph) * 1.19f / 1000.0f : 0.125f;
+        // Front's distance past the entry edge, in px (negative = not here yet).
+        const int64_t now_ms = (int64_t) millis();
+        const int run = timed ? (int) (W / 2 + (now_ms - id(tr_pass_ms)) * pxms) : (int) (el * 0.125f);
+        if (wide && run >= 0 && run < W + trainL) {
           std::string title = id(tr_operator);
           if (id(tr_number) > 0) title += "  #" + std::to_string(id(tr_number));
           it.print(W / 2, 2, id(f16), id(c_amber), TextAlign::TOP_CENTER, title.c_str());
           track(top + h + 5);
-          // Leading end first: westbound enters from the right.
+          // Leading end first: westbound enters from the right. x is the left end.
           int x = left ? W - run : run - trainL;
-          if (left) {
-            loco(x, top, locoL, h);
-            for (int c = 0, cx = x + locoL + gap; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
+          if (metra) {
+            // Push-pull: the loco stays on the Aurora (west, left) end and the
+            // cab car on the Chicago end. Outbound the loco leads; inbound the
+            // cab car leads and the loco pushes.
+            loco(x, top, locoL, h, true, left);
+            int cx = x + locoL + gap;
+            for (int c = 0; c < cars - 1; c++, cx += carL + gap) car(cx, top, carL, h);
+            cab(cx, top, carL, h, false, !left);
+          } else if (left) {
+            loco(x, top, locoL, h, true);
+            int cx = x + locoL + gap;
+            for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
+            box(cx - gap - 2, top + 2, 2, 2, tail);              // marker on the last car
           } else {
+            box(x, top + 2, 2, 2, tail);
             int cx = x;
             for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
-            loco(cx, top, locoL, h);
+            loco(cx, top, locoL, h, false);
           }
           return;
         }
@@ -1087,23 +1566,84 @@ display:
           const int sh = 14, sL = sh * 29 / 10, step = sL + 2;
           clip0 = 0; clip1 = 64;
           track(41);
-          int off = (int) (el * 0.05f) % step;
+          // Same speed as the big train, at this smaller scale (14/24).
+          int off = (int) (el * (timed ? pxms * sh / h : 0.05f)) % step;
           for (int x = left ? -off : off - step; x < 64; x += step) car(x, 22, sL, sh);
-          it.print(32, 50, id(f8), id(c_red), TextAlign::TOP_CENTER, id(tr_operator).c_str());
+          it.print(32, 50, id(f8), metra ? Color(40, 100, 230) : id(c_red), TextAlign::TOP_CENTER,
+                   id(tr_operator).c_str());
           for (int y = 0; y < 64; y += 2) it.draw_pixel_at(64, y, id(c_gray));
         }
         marquee(x0, xr, 0, id(f16), id(c_amber), id(tr_name));
         it.printf(x0, 19, id(f8), id(c_white), TextAlign::TOP_LEFT, "#%d  %s", id(tr_number),
-                  id(tr_west) ? "WESTBOUND" : "EASTBOUND");
+                  metra ? (id(tr_west) ? "OUTBOUND" : "INBOUND") : (id(tr_west) ? "WESTBOUND" : "EASTBOUND"));
         std::string dest = "TO " + id(tr_dest);
         for (auto &ch : dest) ch = toupper(ch);
         marquee(x0, xr, 31, id(f8), id(c_white), dest);
-        if ((millis() / 600) % 2 == 0)
+        const int64_t due = timed ? (id(tr_pass_ms) - now_ms + 999) / 1000 : 0;
+        if (due > 0) {
+          // Countdown to when the front passes the house.
+          it.printf(x0, 52, id(f8), id(c_red), TextAlign::TOP_LEFT, "IN %d:%02d", (int) (due / 60), (int) (due % 60));
+        } else if ((millis() / 600) % 2 == 0) {
           it.print(x0, 52, id(f8), id(c_red), TextAlign::TOP_LEFT, "PASSING");
+        }
         if (id(tr_late) > 1)
           it.printf(xr, 52, id(f8), id(c_red), TextAlign::TOP_RIGHT, "%d MIN LATE", id(tr_late));
         else
           it.print(xr, 52, id(f8), id(c_green), TextAlign::TOP_RIGHT, "ON TIME");
+        return;
+      }
+
+      // ---- Leave-by countdown: green, then yellow under 20 min, orange
+      // under 10, then a flashing GO NOW and LATE until the event starts ----
+      if (wide && id(lv_start) > ts) {
+        const int64_t until = id(lv_leave) - ts;
+        const int m = until > 0 ? (int) ((until + 59) / 60) : -(int) (-until / 60);
+        const Color c = m > 20 ? Color(40, 220, 90) : m > 10 ? Color(255, 210, 40)
+                      : m > 0 ? Color(255, 130, 20) : id(c_red);
+        const bool blink = (millis() / 500) % 2 == 0;
+        auto box = [&](int x, int y, int w, int h, Color col) { it.filled_rectangle(x, y, w, h, col); };
+        // Side-view car, 21 x 11, at (6, 8).
+        {
+          const int x = 6, y = 8;
+          const Color glass(40, 55, 80), tyre(90, 90, 90), hub(30, 30, 30);
+          box(x + 5, y, 10, 1, c); box(x + 4, y + 1, 12, 1, c);
+          box(x + 3, y + 2, 2, 3, c); box(x + 15, y + 2, 2, 3, c); box(x + 10, y + 1, 1, 4, c);
+          box(x + 5, y + 2, 4, 3, glass); box(x + 11, y + 2, 4, 3, glass);
+          box(x, y + 5, 21, 4, c);
+          box(x + 19, y + 6, 2, 1, Color(255, 220, 60)); box(x, y + 6, 1, 1, id(c_red));
+          for (int wx : {x + 3, x + 14}) { box(wx, y + 8, 4, 3, tyre); box(wx + 1, y + 9, 2, 1, hub); }
+        }
+        if (id(lv_drive) > 0) {
+          if (id(lv_traffic) >= 2) {
+            char t[8];
+            snprintf(t, sizeof t, "+%d", id(lv_traffic));
+            txt(6, 26, id(f8), Color(255, 130, 20), TextAlign::TOP_LEFT, t);
+          } else {
+            txt(6, 26, id(f8), id(c_green), TextAlign::TOP_LEFT, "CLEAR");
+          }
+          txt(6, 35, id(f8), id(c_dim), TextAlign::TOP_LEFT, "TRAFFIC");
+        }
+        char big[12];
+        if (m > 0) {
+          if (m < 100) snprintf(big, sizeof big, "%d MIN", m);
+          else snprintf(big, sizeof big, "%dH%02d", m / 60, m % 60);
+          txt(118, 2, id(f8), id(c_dim), TextAlign::TOP_CENTER, "LEAVE IN");
+          txt(118, 13, id(f32), c, TextAlign::TOP_CENTER, big);
+        } else {
+          if (m == 0) snprintf(big, sizeof big, "GO NOW");
+          else snprintf(big, sizeof big, "LATE %d", -m);
+          txt(118, 2, id(f8), blink ? id(c_red) : id(c_dim), TextAlign::TOP_CENTER, "TIME TO GO");
+          txt(118, 13, id(f32), blink ? id(c_red) : Color(120, 20, 15), TextAlign::TOP_CENTER, big);
+        }
+        it.horizontal_line(0, 53, W, Color(35, 35, 35));
+        char drv[20];
+        if (id(lv_drive) > 0) snprintf(drv, sizeof drv, "%d MIN DRIVE", id(lv_drive));
+        else snprintf(drv, sizeof drv, "NO ROUTE");
+        const int dw = text_w(id(f8), drv);
+        txt(W - 3, 56, id(f8), id(c_dim), TextAlign::TOP_RIGHT, drv);
+        std::string line = and_fix(id(lv_title));
+        if (!id(lv_at).empty()) line += " " + id(lv_at);
+        mq(3, W - 3 - dw - 8, 56, id(f8), id(c_white), line);
         return;
       }
 
@@ -1232,6 +1772,281 @@ display:
       const int ox = (music && wide) ? 64 : 0;   // music keeps the album art panel whole
       const int top = tbar ? 16 : 0, bot = strip ? 51 : 64;
 
+      // ---- Month theme and live-weather background (sensor.led_sign_theme,
+      // sensor.led_sign_sky). Layers, bottom to top: the real weather, dim,
+      // across the whole sign; the month's frame along the top and bottom
+      // edges; then the clock and the right-hand cards, their text outlined
+      // in black so it reads over the background. Off on the full-screen
+      // moments above; on the music screen only the frame, on the song side. ----
+      const std::string &thk = id(th_key);
+      const bool th_nov = thk == "nov", th_dec = thk == "dec";
+      const bool theme = wide && id(show_themes).state && (th_nov || th_dec);
+      const bool wx_fresh = have_wx && !(id(wx_ts) > 0 && ts - id(wx_ts) > 3 * 3600);
+      const bool room = id(ha_room).state;            // the sign dims when nobody's around
+      const bool bg_on = wide && !music && id(wx_background).state && wx_fresh && room;
+      const bool layered = !music && (theme || bg_on);
+      const bool leaves = theme && th_nov && !music && room;
+      // The frame steps aside for the timer bar (top) and the Bears strip
+      // (bottom). Only December has a top edge (lights); November keeps the
+      // top clear (owner's call): falling leaves and the pile are enough.
+      const bool frame_top = theme && th_dec && !tbar;
+      const bool frame_bot = theme && !strip;
+      const int fx0 = music ? 64 : 0;
+      // Rows the right-hand cards may use, between the bars / the frame.
+      const int s_top = tbar ? 17 : (frame_top ? 7 : 1);
+      const int s_bot = strip ? 49 : (frame_bot ? 57 : 62);
+      const int sky_y0 = tbar ? 16 : 0, sky_y1 = strip ? 50 : 63;
+      id(fx_fast) = bg_on || leaves;
+      const Color black(0, 0, 0), gold(255, 200, 40), brown(120, 70, 30);
+      const Color leafc[4] = {Color(255, 110, 20), Color(220, 50, 20), Color(255, 170, 30), Color(170, 80, 20)};
+      // Repeatable pseudo-random 0..1 for particle i (placement, phase).
+      auto hf = [](int i, int k) {
+        uint32_t h = (uint32_t) i * 2654435761u + (uint32_t) k * 40503u + 0x9e37u;
+        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+        return (h & 0xFFFF) / 65535.0f;
+      };
+      // Motion follows the real wind: which way it blows across the sign
+      // (facing ${radar_heading} degrees) and how hard. Offsets accumulate, so a
+      // new wind reading changes the speed without making anything jump.
+      static uint32_t fx_last = 0;
+      static float cl_off = 0, lf_off = 0, sn_off = 0;
+      float wind_x;                                   // mph across the sign, + = to the right
+      {
+        const uint32_t ms = millis();
+        float dt = fx_last ? (ms - fx_last) / 1000.0f : 0;
+        if (dt > 0.5f) dt = 0.5f;
+        fx_last = ms;
+        const float mph = id(sky_wind);
+        float dirx = 0.6f;
+        if (id(sky_from) >= 0) dirx = sinf((id(sky_from) + 180.0f - ${radar_heading}) * M_PI / 180.0f);
+        wind_x = mph * dirx;
+        const float v = (0.8f + mph * 0.22f) * (dirx >= 0 ? 1.0f : -1.0f) * std::max(0.3f, fabsf(dirx));
+        cl_off = fmodf(cl_off + v * dt, 240.0f);
+        lf_off = fmodf(lf_off + v * 2.2f * (1 + 0.35f * sinf(tsec * 1.05f)) * dt, 200.0f);
+        sn_off = fmodf(sn_off + v * 0.6f * dt, (float) W);
+      }
+      auto leaf = [&](int x, int y, Color c, bool flip) {
+        static const int8_t pts[12][2] = {{2, 0}, {1, 1}, {2, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}, {4, 2}, {1, 3}, {2, 3}, {3, 3}};
+        for (auto &q : pts) it.draw_pixel_at(x + (flip ? 4 - q[0] : q[0]), y + q[1], c);
+        it.draw_pixel_at(x + 2, y + 4, brown);
+      };
+
+      if (bg_on) {
+        it.start_clipping(0, sky_y0, W, sky_y1 + 1);
+        const int lvl = std::max(0, std::min(id(wx_lvl), 2));
+        const bool night = id(sky_sun) < 0;
+        const bool storm = code == 95 || code == 96;
+        const bool snowy = (code >= 71 && code <= 77) || code == 67 || code == 85 || code == 86;
+        const bool wet = (code >= 51 && code <= 67) || (code >= 80 && code <= 82) || storm;
+        const bool clearish = code == 0 || code == 100 || code == 2 || code == 4;
+        // Lightning: a flash and a bolt every ~9 s in a thunderstorm.
+        if (code == 95) {
+          const int cyc = (int) (tsec / 9.0f);
+          const float ph = tsec - cyc * 9.0f;
+          if (ph < 0.18f || (ph > 0.35f && ph < 0.45f)) {
+            it.filled_rectangle(0, sky_y0, W, sky_y1 - sky_y0 + 1, Color(25, 25, 40));
+            int bx = 20 + (int) (hf(cyc, 7) * 150), by = sky_y0;
+            for (int k = 0; k < 5; k++) {
+              const int nx = bx + (int) (hf(cyc * 7 + k, 8) * 10) - 5, ny = by + 8;
+              it.line(bx, by, nx, ny, Color(255, 255, 200));
+              bx = nx; by = ny;
+            }
+          }
+        }
+        // Night: twinkling stars and the moon in its real phase.
+        if (night && clearish) {
+          for (int i = 0; i < 40; i++)
+            it.draw_pixel_at((int) (hf(i, 1) * W), (int) (hf(i, 2) * 48),
+                             dimc(Color(200, 200, 230), 0.25f + 0.35f * (0.5f + 0.5f * sinf(tsec * 1.3f + i * 2.1f))));
+          const std::string &mp = id(sky_moon);
+          if (mp != "new_moon") {
+            const int mx = 100, my = 9;
+            it.filled_circle(mx, my, 5, Color(150, 150, 120));
+            const int sd = (mp.rfind("waxing", 0) == 0 || mp == "first_quarter") ? -1 : 1;  // shadow side
+            if (mp.empty() || mp.find("crescent") != std::string::npos) it.filled_circle(mx + sd * 3, my - 1, 5, black);
+            else if (mp.find("quarter") != std::string::npos) it.filled_rectangle(sd < 0 ? mx - 5 : mx + 1, my - 5, 5, 11, black);
+            else if (mp.find("gibbous") != std::string::npos) it.filled_circle(mx + sd * 8, my, 5, black);
+          }
+        }
+        // Day: the sun on its real path, rising on the left, setting on the right.
+        if (!night && clearish) {
+          const float f = id(sky_sun);
+          const int sx = 8 + (int) (176 * f), sy = 46 - (int) (38 * sinf(M_PI * f));
+          const Color sc = (f > 0.15f && f < 0.85f) ? Color(140, 105, 20) : Color(140, 60, 15);
+          for (int k = 0; k < 8; k++) {
+            const float a = k * M_PI / 4 + tsec * 0.3f;
+            it.line(sx + (int) (6 * cosf(a)), sy + (int) (6 * sinf(a)), sx + (int) (8 * cosf(a)), sy + (int) (8 * sinf(a)), dimc(sc, 0.7f));
+          }
+          it.filled_circle(sx, sy, 4, sc);
+        }
+        // Clouds: as many as the cloud cover says, drifting with the wind.
+        int nc = id(sky_cloud) >= 0 ? (int) lroundf(id(sky_cloud) / 25.0f)
+                                    : ((code == 0 || code == 100) ? 0 : ((code == 2 || code == 4) ? 2 : 4));
+        if (wet || snowy || code == 3 || code == 45) nc = std::max(nc, 3);
+        nc = std::min(nc, 5);
+        const Color ccol = (wet || snowy) ? Color(45, 45, 58) : Color(70, 70, 85);
+        for (int i = 0; i < nc; i++) {
+          float x = fmodf(i * 240.0f / nc + cl_off, 240.0f);
+          if (x < 0) x += 240.0f;
+          cloud_at((int) x - 24, -4 + (i * 7) % 12, ccol);
+        }
+        // Fog: slow bands of mist.
+        if (code == 45) {
+          static const int fy[4] = {10, 24, 40, 55};
+          for (int b = 0; b < 4; b++)
+            for (int x = 0; x < W; x++) {
+              const float k = 0.5f + 0.5f * sinf(x / 14.0f + tsec * 0.4f + b * 1.7f);
+              if (k > 0.55f) {
+                it.draw_pixel_at(x, fy[b], dimc(Color(90, 90, 100), (k - 0.55f) * 1.4f));
+                it.draw_pixel_at(x, fy[b] + 1, dimc(Color(90, 90, 100), (k - 0.55f) * 0.8f));
+              }
+            }
+        }
+        // Rain (and hail), heavier with the intensity, slanted by the wind.
+        if (wet) {
+          const int rn[3] = {30, 50, 80};
+          const float slant = std::max(-3.0f, std::min(3.0f, wind_x / 12.0f));
+          const Color rc = dimc(Color(60, 130, 255), 0.55f);
+          const int span = sky_y1 - sky_y0 + 6;
+          for (int i = 0; i < rn[lvl]; i++) {
+            const float p = frac(tsec * 0.65f + hf(i, 4));
+            const int y = sky_y0 - 3 + (int) (p * span);
+            int x = ((int) (hf(i, 3) * W + slant * y) % W + W) % W;
+            it.line(x, y, x - (int) slant, y + 3, rc);
+            if (code == 96 && i % 4 == 0) it.filled_rectangle(x + 2, y, 2, 2, Color(200, 200, 210));
+          }
+        }
+        // Snow, drifting with the wind.
+        if (snowy) {
+          const int fn[3] = {40, 60, 90};
+          const int span = sky_y1 - sky_y0 + 2;
+          for (int i = 0; i < fn[lvl]; i++) {
+            const int s2 = 1 + i % 2;
+            const float p = frac(tsec * 0.1f * s2 + hf(i, 5));
+            const int y = sky_y0 + (int) (p * span);
+            float xf = fmodf(hf(i, 6) * W + sn_off * s2 + 1.5f * sinf(tsec * 1.6f + i), (float) W);
+            if (xf < 0) xf += W;
+            it.draw_pixel_at((int) xf, y, s2 == 1 ? Color(110, 112, 125) : Color(170, 175, 190));
+          }
+        }
+        // Wind: a few gusts streaking across.
+        if (code == 4) {
+          for (int i = 0; i < 8; i++) {
+            float x = fmodf(hf(i, 10) * (W + 20) + cl_off * 3 * (1 + i % 2), (float) (W + 20));
+            if (x < 0) x += W + 20;
+            it.horizontal_line((int) x - 10, 6 + (int) (hf(i, 9) * 44), 6 + (int) (hf(i, 11) * 8), Color(60, 60, 70));
+          }
+        }
+        it.end_clipping();
+      }
+      // November: leaves falling and blowing with the real wind.
+      if (leaves) {
+        it.start_clipping(0, sky_y0, W, sky_y1 + 1);
+        const float mph = id(sky_wind), fall = 3 + 6 / (1 + mph / 8);
+        for (int i = 0; i < 20; i++) {
+          const int s2 = 1 + i % 2;
+          float x = fmodf(hf(i, 11) * 200 + lf_off * s2, 200.0f);
+          if (x < 0) x += 200;
+          float y = fmodf(hf(i, 12) * 64 + fall * tsec + (2 + mph / 6) * sinf(tsec * 2.1f + i * 0.9f), 64.0f);
+          if (y < 0) y += 64;
+          leaf((int) x - 6, (int) y, dimc(leafc[i % 4], 0.6f), ((int) (tsec * (1 + mph / 10)) + i) % 2 == 0);
+        }
+        it.end_clipping();
+      }
+      // The frame along the top and bottom edges.
+      if (frame_top) {                                // December: Christmas lights
+        // Christmas lights on a sagging wire, chasing.
+        const Color bulbs[4] = {Color(230, 30, 40), Color(40, 230, 80), gold, Color(60, 120, 255)};
+        const int chase = millis() / 250;
+        for (int i = 0, x = fx0; x < W; i++, x += 8) {
+          for (int dx = 0; dx < 8; dx++) it.draw_pixel_at(x + dx, (dx >= 2 && dx <= 5) ? 1 : 0, Color(40, 60, 40));
+          it.filled_rectangle(x + 3, 2, 2, 3, (i + chase) % 3 ? bulbs[i % 4] : dimc(bulbs[i % 4], 0.3f));
+        }
+      }
+      if (frame_bot) {
+        if (th_dec) {
+          // Snow drift.
+          for (int x = fx0; x < W; x++) {
+            const int h = 2 + (int) (1.5f + 1.5f * sinf(x / 9.0f) + sinf(x / 4.3f));
+            if (h > 0) it.vertical_line(x, 64 - h, h, Color(147, 150, 161));
+          }
+        } else {
+          // Pile of leaves.
+          for (int x = fx0; x < W; x += 3) {
+            const int h = 2 + (int) (1 + sinf(x / 7.0f) + sinf(x / 3.1f));
+            for (int k = 0; k < h; k++) it.horizontal_line(x, 63 - k, 3, dimc(leafc[(int) (hf(x, k + 15) * 4) & 3], 0.55f));
+          }
+        }
+      }
+      // Text with a 1 px black outline while something is drawn behind it.
+      static const int8_t od[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+      auto oprint = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const char *s) {
+        if (layered) for (auto &d : od) it.print(x + d[0], y + d[1], f, black, a, s);
+        it.print(x, y, f, c, a, s);
+      };
+      auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
+        oprint(x, y - cap(f), f, c, a, s.c_str());
+      };
+      // November card: a turkey fanning its tail and bobbing its head; cy = body row.
+      auto turkey = [&](int tx, int cy) {
+        const float fan = 0.85f + 0.15f * (0.5f + 0.5f * sinf(tsec * 1.26f));
+        const Color fc[3] = {Color(230, 30, 40), Color(255, 110, 20), gold};
+        const int rr[3] = {14, 11, 8};
+        for (int i = 0; i < 3; i++) {
+          const int r = (int) lroundf(rr[i] * fan);
+          for (int dy = -r; dy <= 0; dy++) {
+            const int w = (int) (sqrtf((float) (r * r - dy * dy)) + 0.5f);
+            it.horizontal_line(tx - w, cy + dy, 2 * w + 1, fc[i]);
+          }
+        }
+        it.filled_circle(tx, cy + 3, 7, brown);
+        const int hy = cy - 5 + ((millis() / 250) % 4 == 0 ? 1 : 0);
+        it.filled_circle(tx, hy, 4, Color(150, 90, 40));
+        it.draw_pixel_at(tx - 1, hy - 1, black);
+        it.draw_pixel_at(tx + 1, hy - 1, black);
+        it.filled_rectangle(tx - 1, hy + 1, 2, 2, gold);              // beak
+        it.filled_rectangle(tx + 1, hy + 2, 1, 3, Color(230, 30, 40)); // wattle
+        for (int lx : {tx - 3, tx + 3}) {
+          it.vertical_line(lx, cy + 10, 4, gold);
+          it.horizontal_line(lx - 1, cy + 14, 3, gold);
+        }
+      };
+      // December card: a tree with a twinkling star and ornaments, 33 rows
+      // from the star; returns the row below the trunk.
+      auto tree = [&](int tx, int top_y) {
+        const Color star = dimc(gold, 0.6f + 0.4f * fabsf(sinf(tsec * 1.26f)));
+        const Color g1(30, 160, 60), g2(15, 100, 35);
+        it.draw_pixel_at(tx, top_y, star);
+        it.horizontal_line(tx - 1, top_y + 1, 3, star);
+        it.draw_pixel_at(tx, top_y + 2, star);
+        static const int tiers[3][2] = {{3, 7}, {8, 11}, {13, 15}};
+        int y = top_y + 3;
+        for (int i = 0; i < 3; i++) {
+          const int hh = tiers[i][0], half = tiers[i][1];
+          for (int r = 0; r < hh + 2; r++) {
+            const int w = std::max(1, half * (r + 1) / (hh + 2) + i);
+            it.horizontal_line(tx - w, y + r, 2 * w + 1, r % 3 ? g1 : g2);
+          }
+          y += hh;
+        }
+        it.filled_rectangle(tx - 2, y + 2, 5, 4, brown);
+        const Color orn[4] = {Color(230, 30, 40), Color(40, 230, 80), gold, Color(60, 120, 255)};
+        for (int i = 0; i < 16; i++) {
+          const int yy = top_y + 5 + (int) (hf(i, 20) * (y - top_y - 5));
+          const int span = std::max(1, (int) ((yy - top_y) * 0.55f));
+          const int xx = tx - span + (int) (hf(i, 21) * (2 * span + 1));
+          it.draw_pixel_at(xx, yy, dimc(orn[i % 4], 0.35f + 0.65f * (0.5f + 0.5f * sinf(tsec * 0.84f + i * 1.7f))));
+        }
+        return y + 6;
+      };
+      auto present = [&](int x, int y, Color c, Color rib) {
+        it.filled_rectangle(x, y, 8, 6, c);
+        it.vertical_line(x + 3, y, 6, rib);
+        it.horizontal_line(x, y + 2, 8, rib);
+        it.draw_pixel_at(x + 2, y - 1, rib);
+        it.draw_pixel_at(x + 5, y - 1, rib);
+      };
+
       if (tbar) {
         const int64_t rem = id(timer_end) - ts;
         const int bw = W - ox;
@@ -1299,9 +2114,17 @@ display:
           it.horizontal_line(x0 - 4, 40, xr - x0 + 6, line_c);
           txt(x0, 47, id(f16), id(c_amber), TextAlign::TOP_LEFT, hm);
           txt(x0 + text_w(id(f16), hm) + 5, 47, id(f8), id(c_dim), TextAlign::TOP_LEFT, ampm);
-          // The night before pickup, a green TRASH / TMRW tag takes the
-          // weather's spot every other 8 s (or for good if there's no weather).
-          if (id(ha_trash).state && (!have_wx || (millis() / 8000) % 2)) {
+          // The weather's spot is shared, 8 s each: weather, a green
+          // TRASH / TMRW tag the night before pickup, and one amber tag
+          // per alert from HA.
+          const int n_al = id(al_list).size();
+          const int slots = (have_wx ? 1 : 0) + (id(ha_trash).state ? 1 : 0) + n_al;
+          int pick = slots > 0 ? (int) ((millis() / 8000) % slots) : -1;
+          const bool show_wx = have_wx && pick == 0;
+          if (have_wx) pick--;
+          const bool show_trash = id(ha_trash).state && pick == 0;
+          if (id(ha_trash).state) pick--;
+          if (show_trash) {
             const Color tag_bg(15, 60, 30), tag_fg(60, 200, 100);
             it.filled_rectangle(xr - 44, 45, 46, 15, tag_bg);     // clears "12:59 PM"
             it.filled_rectangle(xr - 41, 47, 7, 2, tag_fg);       // lid
@@ -1310,9 +2133,15 @@ display:
             it.horizontal_line(xr - 39, 54, 3, tag_bg);
             txt(xr - 31, 46, id(f8), tag_fg, TextAlign::TOP_LEFT, "TRASH");
             txt(xr - 31, 53, id(f8), tag_fg, TextAlign::TOP_LEFT, "TMRW");
-          } else if (have_wx) {
+          } else if (show_wx) {
             txt(xr, 47, id(f16), id(c_white), TextAlign::TOP_RIGHT, temp);
             wx_small(xr - text_w(id(f16), temp) - 10, 52);
+          } else if (pick >= 0 && pick < n_al) {
+            const auto &al = id(al_list)[pick];
+            const Color acc = alert_color(al[2]);
+            it.filled_rectangle(xr - 44, 45, 46, 15, dimc(acc, 0.22f));
+            mq(xr - 42, xr, 46, id(f8), acc, al[0]);
+            mq(xr - 42, xr, 53, id(f8), id(c_white), al[1]);
           }
         } else {
           const int ty = top + (tbar ? 3 : 4);
@@ -1331,7 +2160,21 @@ display:
 
       // Clock on the first two panels.
       const int clock_w = wide ? 128 : W;
-      if (!tbar && !strip) {
+      if (layered) {
+        // Same layout, outlined, in the month's colour.
+        const Color clk = theme ? (th_nov ? Color(255, 110, 20) : id(c_white)) : id(c_amber);
+        const std::string date = now.strftime("%a %b %d");
+        if (!tbar && !strip) {
+          oprint(clock_w / 2 - 6, 26, id(f32), clk, TextAlign::CENTER, hm);
+          oprint(clock_w - 2, 8, id(f8), id(c_dim), TextAlign::TOP_RIGHT, ampm);
+          oprint(clock_w / 2, 54, id(f8), id(c_dim), TextAlign::CENTER, date.c_str());
+        } else {
+          const int ctop = top + (tbar ? 4 : 8);
+          otxt(clock_w / 2 - 6, ctop, id(f32), clk, TextAlign::TOP_CENTER, hm);
+          otxt(clock_w - 2, top + 3, id(f8), id(c_dim), TextAlign::TOP_RIGHT, ampm);
+          if (bot - top >= 48) otxt(clock_w / 2, ctop + 30, id(f8), id(c_dim), TextAlign::TOP_CENTER, date);
+        }
+      } else if (!tbar && !strip) {
         it.printf(clock_w / 2 - 6, 26, id(f32), id(c_amber), TextAlign::CENTER, "%s", hm);
         it.print(clock_w - 2, 8, id(f8), id(c_dim), TextAlign::TOP_RIGHT, ampm);
         it.strftime(clock_w / 2, 54, id(f8), id(c_dim), TextAlign::CENTER, "%a %b %d", now);
@@ -1346,16 +2189,164 @@ display:
 
       // Third panel: rotating cards, 8 s each. Weather always; tomorrow's
       // forecast after 7 PM; the Bears preview on game day before kickoff;
-      // trash the night before pickup until the bins are out.
+      // trash the night before pickup until the bins are out; one card per
+      // alert from HA (C_ALERT + i).
       const int cx = 160;
-      enum { C_WX, C_TMRW, C_BEARS, C_TRASH };
-      int cards[4], n = 0;
+      enum { C_WX, C_TMRW, C_BEARS, C_TRASH, C_THEME, C_ALERT };
+      int cards[10], n = 0;
       cards[n++] = C_WX;
       if (now.hour >= 19 && id(tm_code) >= 0 && !std::isnan(id(ha_tm_hi).state)) cards[n++] = C_TMRW;
       if (gs == "pre") cards[n++] = C_BEARS;
       if (id(ha_trash).state) cards[n++] = C_TRASH;
+      if (theme && id(al_list).empty()) cards[n++] = C_THEME;   // alerts get the turns instead
+      for (int i = 0; i < (int) id(al_list).size() && i < 4; i++) cards[n++] = C_ALERT + i;
       const int card = cards[(millis() / 8000) % n];
       const bool full = !tbar && !strip;
+
+      if (layered) {
+        // Cards over the theme / weather background: everything stacked and
+        // centred between s_top and s_bot (clear of the frame and the bars).
+        // If a card doesn't fit (a bar is up), its picture is dropped first,
+        // then its last line.
+        struct Item { int h; std::function<void(int)> draw; };
+        auto stack = [&](std::vector<Item> v, int gap, bool art) {
+          for (;;) {
+            int total = -gap;
+            for (auto &i : v) total += i.h + gap;
+            if (total <= s_bot - s_top + 1 || v.size() <= 1) {
+              int y = s_top + std::max(0, (s_bot - s_top + 1 - total) / 2);
+              for (auto &i : v) { i.draw(y); y += i.h + gap; }
+              return;
+            }
+            if (art) { v.erase(v.begin()); art = false; } else v.pop_back();
+          }
+        };
+        // One line of text: cap height 5 (f8) or 10 (f16); scrolls if too wide.
+        auto T = [&](display::BaseFont *f, Color c, const std::string &str) -> Item {
+          return {f == id(f8) ? 5 : 10, [&, f, c, str](int y) {
+            if (text_w(f, str) > 62) mq(130, W - 2, y, f, c, str);
+            else otxt(cx, y, f, c, TextAlign::TOP_CENTER, str);
+          }};
+        };
+        if (card == C_THEME) {
+          const int dd = id(th_days);
+          std::vector<Item> v;
+          if (th_nov) {
+            v.push_back({30, [&](int y) { turkey(cx, y + 15); }});
+            if (dd >= 0) {
+              v.push_back(T(id(f8), Color(255, 110, 20), id(th_label).empty() ? "TURKEY" : id(th_label)));
+              v.push_back(T(id(f8), id(c_white), dd == 0 ? "TODAY" : (dd == 1 ? "TOMORROW" : "IN " + std::to_string(dd) + " DAYS")));
+            }
+          } else {
+            v.push_back({33, [&](int y) {
+              const int b = tree(cx, y);
+              present(cx - 22, b - 7, Color(230, 30, 40), gold);
+              present(cx + 14, b - 7, Color(60, 120, 255), id(c_white));
+            }});
+            if (dd >= 0) v.push_back(T(id(f8), id(c_white), dd == 0 ? "TODAY" : std::to_string(dd) + (dd == 1 ? " DAY" : " DAYS")));
+          }
+          stack(v, 3, true);
+          return;
+        }
+        if (card >= C_ALERT) {
+          const auto &al = id(al_list)[card - C_ALERT];
+          const Color acc = alert_color(al[2]);
+          std::vector<Item> v;
+          if (has_icon(al[2])) {
+            v.push_back({29, [&](int y) { machine(cx - 13, y, 1, al[2], true); }});
+          } else {
+            v.push_back({25, [&](int y) {
+              it.filled_circle(cx, y + 12, 12, id(c_amber));
+              it.filled_rectangle(cx - 1, y + 4, 3, 10, black);
+              it.filled_rectangle(cx - 1, y + 17, 3, 3, black);
+            }});
+          }
+          v.push_back(T(id(f8), acc, al[0]));
+          v.push_back(T(id(f8), id(c_white), al[1]));
+          stack(v, 4, true);
+          return;
+        }
+        if (card == C_TRASH) {
+          stack({{28, [&](int y) {
+                    const Color can(60, 160, 90), rib(30, 90, 50);
+                    it.filled_rectangle(cx - 3, y, 7, 2, can);
+                    it.filled_rectangle(cx - 11, y + 2, 23, 3, can);
+                    it.filled_rectangle(cx - 9, y + 6, 19, 22, can);
+                    for (int x = cx - 5; x <= cx + 5; x += 5) it.filled_rectangle(x, y + 9, 1, 16, rib);
+                  }},
+                 T(id(f8), id(c_white), "TRASH"), T(id(f8), id(c_amber), "TOMORROW")}, 4, true);
+          return;
+        }
+        if (card == C_TMRW) {
+          // Its own icon and the TOMORROW label keep it apart from the weather now.
+          // (No shaded panel: even a very dim fill lights up as a gray block.)
+          char hl[16];
+          snprintf(hl, sizeof hl, "%.0f/%.0f", id(ha_tm_hi).state, id(ha_tm_lo).state);
+          std::vector<Item> v;
+          v.push_back(T(id(f8), id(c_dim), "TOMORROW"));
+          v.push_back({20, [&](int y) { wx_icon(cx, y, id(tm_code), 1, 20); }});
+          v.push_back(T(id(f8), id(c_white), id(tm_label)));
+          v.push_back(T(id(f8), id(c_amber), hl));
+          if (s_bot - s_top + 1 < 44) v.erase(v.begin() + 1);
+          stack(v, 3, false);
+          return;
+        }
+        if (card == C_BEARS) {
+          // Logo matchup: Bears logo left, opponent right, then VS (AT when
+          // away), kickoff time and channel. No fill, so the sky shows through.
+          // Last lines drop first if a bar leaves too little room.
+          std::vector<Item> v;
+          v.push_back({28, [&](int y) {
+            if (auto *a = logo("CHI", true)) it.image(130, y, a);
+            if (auto *b = logo(id(g_opp), true)) it.image(162, y, b);
+            else otxt(176, y + 11, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
+          }});
+          v.push_back(T(id(f8), hexc(id(g_us_a), 255), id(g_home) ? "VS" : "AT"));
+          v.push_back(T(id(f8), id(c_amber), id(g_kick)));
+          if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
+          stack(v, 4, false);
+          return;
+        }
+        if (!have_wx) {
+          oprint(cx, (s_top + s_bot) / 2, id(f8), id(c_dim), TextAlign::CENTER, "NO WX");
+          return;
+        }
+        if (id(wx_ts) > 0 && ts - id(wx_ts) > 3 * 3600) it.filled_rectangle(W - 3, s_top, 2, 2, id(c_gray));
+        // Weather now: with the background on, the sky already shows the
+        // conditions, so no big icon; without it, a small one.
+        std::vector<Item> v;
+        if (!bg_on) v.push_back({20, [&](int y) { wx_icon(cx, y, code, id(wx_lvl), 20); }});
+        v.push_back(T(id(f16), id(c_white), temp));
+        v.push_back(T(id(f8), id(c_white), id(wx_label)));
+        if (!std::isnan(id(wx_hi))) {
+          char hl[16];
+          snprintf(hl, sizeof hl, "%.0f/%.0f", id(wx_hi), id(wx_lo));
+          v.push_back(T(id(f8), id(c_dim), hl));
+        }
+        stack(v, bg_on ? 4 : 3, !bg_on);
+        return;
+      }
+
+      if (card >= C_ALERT) {
+        const auto &al = id(al_list)[card - C_ALERT];
+        // Centred on the panel, or scrolling when it's too long for it.
+        auto fit = [&](int y, Color c, const std::string &s) {
+          if (text_w(id(f8), s) <= 60) txt(cx, y, id(f8), c, TextAlign::TOP_CENTER, s);
+          else mq(130, W - 2, y, id(f8), c, s);
+        };
+        const Color acc = alert_color(al[2]);
+        if (full && has_icon(al[2])) {
+          machine(cx - 13, 4, 1, al[2]);
+        } else if (full) {
+          // No icon for this one: amber disc with a "!"
+          it.filled_circle(cx, 18, 12, id(c_amber));
+          it.filled_rectangle(cx - 1, 10, 3, 10, Color(0, 0, 0));
+          it.filled_rectangle(cx - 1, 23, 3, 3, Color(0, 0, 0));
+        }
+        fit(full ? 40 : top + 4, acc, al[0]);
+        fit(full ? 52 : top + 16, id(c_white), al[1]);
+        return;
+      }
 
       if (card == C_TRASH) {
         if (full) {
@@ -1385,6 +2376,16 @@ display:
           txt(cx, top + 13, id(f8), id(c_white), TextAlign::TOP_CENTER, id(tm_label));
           txt(cx, top + 24, id(f8), id(c_amber), TextAlign::TOP_CENTER, hl);
         }
+        return;
+      }
+      if (card == C_BEARS && full) {
+        // Logo matchup (same layout as the themed card).
+        if (auto *a = logo("CHI", true)) it.image(130, 4, a);
+        if (auto *b = logo(id(g_opp), true)) it.image(162, 4, b);
+        else txt(176, 15, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
+        txt(cx, 36, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, id(g_home) ? "VS" : "AT");
+        txt(cx, 46, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
+        txt(cx, 56, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
       }
       if (card == C_BEARS) {
