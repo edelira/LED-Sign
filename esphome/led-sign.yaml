@@ -1987,6 +1987,37 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
+      // Bear head for the Bears pre-game card (the "C" is ESPN's only Bears
+      // logo, so this one is drawn): 28x28 with its top-left at (x, y).
+      auto bear = [&](int x, int y) {
+        const Color fur(255, 110, 20), ear(150, 55, 10), muzzle(255, 190, 110);
+        it.filled_circle(x + 5, y + 6, 6, black);
+        it.filled_circle(x + 22, y + 6, 6, black);
+        it.filled_circle(x + 14, y + 15, 12, black);
+        it.filled_circle(x + 5, y + 6, 5, fur);
+        it.filled_circle(x + 22, y + 6, 5, fur);
+        it.filled_circle(x + 5, y + 6, 2, ear);
+        it.filled_circle(x + 22, y + 6, 2, ear);
+        it.filled_circle(x + 14, y + 15, 11, fur);
+        it.filled_circle(x + 14, y + 20, 5, muzzle);
+        it.filled_rectangle(x + 12, y + 17, 5, 3, black);               // nose
+        it.vertical_line(x + 14, y + 20, 3, black);                     // mouth
+        it.horizontal_line(x + 12, y + 23, 5, black);
+        it.filled_rectangle(x + 8, y + 11, 2, 2, black);                // eyes
+        it.filled_rectangle(x + 18, y + 11, 2, 2, black);
+      };
+      // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
+      // same 1 px black outline as the text while a background is drawn.
+      auto at_sign = [&](int x, int y, Color c) {
+        static const char *rows[7] = {".#####.", "#.....#", "#.###.#", "#.#.#.#", "#.####.", "#......", ".#####."};
+        for (int pass = layered ? 0 : 1; pass < 2; pass++)
+          for (int r = 0; r < 7; r++)
+            for (int q = 0; q < 7; q++) {
+              if (rows[r][q] != '#') continue;
+              if (pass == 0) { for (auto &d : od) it.draw_pixel_at(x + q + d[0], y + r + d[1], black); }
+              else it.draw_pixel_at(x + q, y + r, c);
+            }
+      };
       // November card: a turkey fanning its tail and bobbing its head; cy = body row.
       auto turkey = [&](int tx, int cy) {
         const float fan = 0.85f + 0.15f * (0.5f + 0.5f * sinf(tsec * 1.26f));
@@ -2292,16 +2323,17 @@ display:
           return;
         }
         if (card == C_BEARS) {
-          // Logo matchup: Bears logo left, opponent right, then VS (AT when
+          // Logo matchup: Bears bear left, opponent logo right, then VS (@ when
           // away), kickoff time and channel. No fill, so the sky shows through.
           // Last lines drop first if a bar leaves too little room.
           std::vector<Item> v;
           v.push_back({28, [&](int y) {
-            if (auto *a = logo("CHI", true)) it.image(130, y, a);
+            bear(130, y);
             if (auto *b = logo(id(g_opp), true)) it.image(162, y, b);
             else otxt(176, y + 11, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
           }});
-          v.push_back(T(id(f8), hexc(id(g_us_a), 255), id(g_home) ? "VS" : "AT"));
+          if (id(g_home)) v.push_back(T(id(f8), hexc(id(g_us_a), 255), "VS"));
+          else v.push_back({5, [&](int y) { at_sign(cx - 3, y - 1, hexc(id(g_us_a), 255)); }});
           v.push_back(T(id(f8), id(c_amber), id(g_kick)));
           if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
           stack(v, 4, false);
@@ -2380,10 +2412,11 @@ display:
       }
       if (card == C_BEARS && full) {
         // Logo matchup (same layout as the themed card).
-        if (auto *a = logo("CHI", true)) it.image(130, 4, a);
+        bear(130, 4);
         if (auto *b = logo(id(g_opp), true)) it.image(162, 4, b);
         else txt(176, 15, id(f8), id(c_white), TextAlign::TOP_CENTER, id(g_opp));
-        txt(cx, 36, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, id(g_home) ? "VS" : "AT");
+        if (id(g_home)) txt(cx, 36, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, "VS");
+        else at_sign(cx - 3, 35, hexc(id(g_us_a), 255));
         txt(cx, 46, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
         txt(cx, 56, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
