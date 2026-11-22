@@ -32,7 +32,7 @@
 # these icons is a change in HA only (packages/led_sign.yaml).
 #
 # Full-screen moments, in priority order: timer's last minute / TIME'S UP,
-# message, new alert, train passing, leave-by countdown, touchdown, scoreboard after a score, final score,
+# message, new alert, train passing, leave-by countdown, touchdown, scoreboard after a score,
 # plane overhead. Otherwise the screen is shared: music (or the clock and
 # weather), with a timer bar on top while a timer runs and a Bears strip
 # along the bottom during the game.
@@ -309,9 +309,6 @@ globals:
     type: int64_t
     initial_value: '0'
   - id: g_b1_until
-    type: int64_t
-    initial_value: '0'
-  - id: g_b6_until
     type: int64_t
     initial_value: '0'
   # Month theme (sensor.led_sign_theme): "nov", "dec", ... or empty = none
@@ -964,8 +961,8 @@ interval:
             id(np_off_at) = 0;
           }
           // Bears updates whose spoiler delay is over, oldest first. Score
-          // changes trigger the touchdown / scoreboard screens; the end of
-          // a game triggers the final-score screen.
+          // changes trigger the touchdown / scoreboard screens. The final
+          // score stays in the bottom strip.
           while (!id(g_queue).empty() && id(g_queue).front().first <= t) {
             const std::string x = id(g_queue).front().second;
             id(g_queue).erase(id(g_queue).begin());
@@ -980,7 +977,6 @@ interval:
               id(g_state).clear();
               id(g_td_until) = 0;
               id(g_b1_until) = 0;
-              id(g_b6_until) = 0;
               continue;
             }
             const int us_score = atoi(p[4].c_str()), opp_score = atoi(p[5].c_str());
@@ -992,7 +988,6 @@ interval:
                 id(g_b1_until) = t + 15;
               }
             }
-            if (p[0] == "post" && id(g_state) == "in") id(g_b6_until) = t + 900;
             id(g_state) = p[0];
             id(g_kick) = p[1];
             id(g_opp) = p[2];
@@ -1647,7 +1642,7 @@ display:
         return;
       }
 
-      // ---- Bears: touchdown, scoreboard after a score, final score ----
+      // ---- Bears: touchdown and the scoreboard after a score ----
       if (wide && !id(g_state).empty()) {
         const Color usbg = hexc(id(g_us_c), 110), usfg = hexc(id(g_us_a), 255);
         const Color opbg = hexc(id(g_opp_c), 110), opfg = hexc(id(g_opp_a), 255);
@@ -1686,19 +1681,6 @@ display:
           it.horizontal_line(0, 51, W, line_c);
           txt(2, 55, id(f8), id(c_amber), TextAlign::TOP_LEFT, std::string(hm) + " " + ampm);
           if (have_wx) txt(W - 2, 55, id(f8), id(c_white), TextAlign::TOP_RIGHT, temp);
-          return;
-        }
-        if (id(g_b6_until) > ts && id(g_state) == "post") {
-          txt(W / 2, 2, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_status));
-          it.filled_rectangle(0, 14, 94, 26, usbg);
-          it.filled_rectangle(98, 14, 94, 26, opbg);
-          txt(3, 22, id(f16), usfg, TextAlign::TOP_LEFT, "CHI");
-          txt(91, 22, id(f16), usfg, TextAlign::TOP_RIGHT, us_s);
-          txt(101, 22, id(f16), opfg, TextAlign::TOP_LEFT, id(g_opp));
-          txt(189, 22, id(f16), opfg, TextAlign::TOP_RIGHT, op_s);
-          const int d = id(g_us) - id(g_them);
-          txt(W / 2, 48, id(f8), d > 0 ? id(c_green) : (d < 0 ? id(c_red) : id(c_white)), TextAlign::TOP_CENTER,
-              d > 0 ? "BEARS WIN" : (d < 0 ? "BEARS LOSE" : "TIE GAME"));
           return;
         }
       }
@@ -1767,8 +1749,9 @@ display:
       const bool music = id(np_active);
       const std::string &gs = id(g_state);
       // Pre-game goes in the weather spot on the clock screen, in the strip otherwise.
-      // After the game, only the 15-minute final-score screen; no strip.
-      const bool strip = wide && !gs.empty() && (gs != "pre" || music) && gs != "post";
+      // After the game the strip stays with the final score (FINAL), until the
+      // Bears sensor drops the game.
+      const bool strip = wide && !gs.empty() && (gs != "pre" || music);
       const int ox = (music && wide) ? 64 : 0;   // music keeps the album art panel whole
       const int top = tbar ? 16 : 0, bot = strip ? 51 : 64;
 
