@@ -1426,15 +1426,13 @@ display:
         const float phase = el * 0.0225f;        // wheel spin
 
         // Colours by operator: Amtrak silver/blue/red, freight orange, Metra
-        // blue locomotive with silver bi-level (gallery) cars.
+        // silver bi-level (gallery) cars.
         const bool metra = id(tr_operator) == "METRA";
         Color body(170, 175, 185), st1(30, 80, 200), st2(220, 30, 40);
         if (id(tr_operator) == "FREIGHT") { body = Color(230, 100, 20); st1 = Color(20, 20, 20); st2 = Color(255, 200, 40); }
-        Color glass(110, 160, 230), locoBody = body, locoSt1 = st1;
-        if (metra) { body = Color(165, 170, 180); st1 = Color(20, 70, 200); glass = Color(40, 55, 80);
-                     locoBody = Color(20, 70, 200); locoSt1 = Color(165, 170, 180); }
-        const Color dark(25, 30, 45), wheel(60, 60, 60);
-        const Color rail(90, 90, 90), tie(60, 40, 25), lamp(255, 220, 60), tail(230, 20, 20);
+        Color glass(110, 160, 230);
+        if (metra) { body = Color(165, 170, 180); st1 = Color(20, 70, 200); glass = Color(40, 55, 80); }
+        const Color wheel(60, 60, 60), rail(90, 90, 90), tie(60, 40, 25);
 
         // Drawing helpers, clipped by hand to [clip0, clip1).
         int clip0 = 0, clip1 = W;
@@ -1474,87 +1472,18 @@ display:
           box(x, wy + wh + 1 + s, L, 1, st2);
           wheels(x, top, L, h);
         };
-        // faceLeft: which end the nose is on (a Metra loco pushing an
-        // inbound train faces west, away from the direction of travel).
-        auto loco = [&](int x, int top, int L, int h, bool faceLeft, bool lead = true) {
-          int nose = metra ? h / 3 : h / 2, s = std::max(1, h / 8);
-          for (int i = 0; i < L; i++) {
-            int d = faceLeft ? i : L - 1 - i;          // distance from the nose end
-            int t = d < nose ? top + nose - d : top;   // sloped nose
-            box(x + i, t, 1, top + h - t, locoBody);
-          }
-          int cw = std::max(3, h / 3);
-          box(faceLeft ? x + nose - 1 : x + L - nose - cw + 1, top + h / 4 + 1, cw, std::max(2, h / 4), metra ? glass : dark);
-          box(x, top + h * 3 / 5, L, s, locoSt1);
-          box(x, top + h * 3 / 5 + s, L, 1, st2);
-          // Headlight when leading, red marker light when it's the back end.
-          box(faceLeft ? x + 1 : x + L - 3, top + h - std::max(3, h / 4), 2, 2, lead ? lamp : tail);
-          wheels(x, top, L, h);
-        };
-        // Metra cab car: a gallery car with a driving cab on one end (flat
-        // front, windshield, headlights when leading, red markers when last).
-        auto cab = [&](int x, int top, int L, int h, bool cabLeft, bool lead) {
-          car(x, top, L, h);
-          int cw = std::max(3, h / 6), ex = cabLeft ? x : x + L - cw;
-          box(ex, top + 1, cw, h - 1, locoBody);                         // blue cab end
-          box(ex + (cabLeft ? 1 : 0), top + h / 5, cw - 1, std::max(2, h / 5), dark);   // windshield
-          int lx = cabLeft ? x : x + L - 2;
-          if (lead) {
-            box(lx, top + h - std::max(4, h / 4), 2, 2, lamp);
-            box(lx, top + 2, 2, 1, lamp);
-          } else {
-            box(lx, top + h - std::max(4, h / 4), 2, 2, tail);
-            box(lx, top + 2, 2, 1, tail);
-          }
-        };
         auto track = [&](int y) {
           box(clip0, y, clip1 - clip0, 1, rail);
           for (int x = clip0; x < clip1; x += 5) box(x, y + 1, 1, 1, tie);
         };
 
-        // Full-width train: a locomotive and its cars cross the whole sign.
-        // Metra: 7 cars (the cab car is the 7th); Amtrak and freight: 5.
-        // Timed trains (HA sent PASS_TS and MPH) move at the real speed, at
-        // the sign's scale (one 69 px car = an 85 ft car, so 1.19 px/s per
-        // mph), with the front at the middle of the sign as the real one
-        // passes the house; the screen ends as the last car leaves (above).
-        // Without timing: the old 125 px/s run right when the train arrives.
-        const int h = 24, top = 30, cars = metra ? 7 : 5, gap = 2;
-        const int locoL = h * 12 / 5, carL = h * 29 / 10;
-        const int trainL = locoL + cars * (carL + gap);
+        // Info screen only (the full-width animated train was removed
+        // 2026-12-03, owner's call). The screen still ends when a train of
+        // this length at this speed would have passed (see above).
+        const int h = 24;
         const bool timed = id(tr_pass_ms) > 0;
         const float pxms = timed ? id(tr_mph) * 1.19f / 1000.0f : 0.125f;
-        // Front's distance past the entry edge, in px (negative = not here yet).
         const int64_t now_ms = (int64_t) millis();
-        const int run = timed ? (int) (W / 2 + (now_ms - id(tr_pass_ms)) * pxms) : (int) (el * 0.125f);
-        if (wide && run >= 0 && run < W + trainL) {
-          std::string title = id(tr_operator);
-          if (id(tr_number) > 0) title += "  #" + std::to_string(id(tr_number));
-          it.print(W / 2, 2, id(f16), id(c_amber), TextAlign::TOP_CENTER, title.c_str());
-          track(top + h + 5);
-          // Leading end first: westbound enters from the right. x is the left end.
-          int x = left ? W - run : run - trainL;
-          if (metra) {
-            // Push-pull: the loco stays on the Aurora (west, left) end and the
-            // cab car on the Chicago end. Outbound the loco leads; inbound the
-            // cab car leads and the loco pushes.
-            loco(x, top, locoL, h, true, left);
-            int cx = x + locoL + gap;
-            for (int c = 0; c < cars - 1; c++, cx += carL + gap) car(cx, top, carL, h);
-            cab(cx, top, carL, h, false, !left);
-          } else if (left) {
-            loco(x, top, locoL, h, true);
-            int cx = x + locoL + gap;
-            for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
-            box(cx - gap - 2, top + 2, 2, 2, tail);              // marker on the last car
-          } else {
-            box(x, top + 2, 2, 2, tail);
-            int cx = x;
-            for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
-            loco(cx, top, locoL, h, false);
-          }
-          return;
-        }
 
         if (wide) {
           // Left panel: cars rolling past in the direction of travel.
