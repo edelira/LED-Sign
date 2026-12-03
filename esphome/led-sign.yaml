@@ -2104,11 +2104,35 @@ display:
             txt(xr, 47, id(f16), id(c_white), TextAlign::TOP_RIGHT, temp);
             wx_small(xr - text_w(id(f16), temp) - 10, 52);
           } else if (pick >= 0 && pick < n_al) {
+            // Alert tag, styled like the trash tag: near-black fill, a thin
+            // outline and a small icon in the alert's colour, the title in
+            // that colour and the detail in white. Rows 43..57, clear of
+            // the December snow drift (58 and below).
             const auto &al = id(al_list)[pick];
             const Color acc = alert_color(al[2]);
-            it.filled_rectangle(xr - 44, 45, 46, 15, dimc(acc, 0.22f));
-            mq(xr - 42, xr, 46, id(f8), acc, al[0]);
-            mq(xr - 42, xr, 53, id(f8), id(c_white), al[1]);
+            const int bx = xr - 44, by = 43;
+            it.filled_rectangle(bx, by, 46, 15, Color(8, 8, 10));
+            it.rectangle(bx, by, 46, 15, dimc(acc, 0.6f));
+            // 9x11 icon at (ix, iy).
+            const int ix = bx + 2, iy = by + 2;
+            const std::string &kind = al[2];
+            if (kind == "washer" || kind == "dryer") {
+              // Front-loader: body, control strip, round door, drum turning.
+              it.rectangle(ix, iy, 9, 11, acc);
+              it.horizontal_line(ix, iy + 3, 9, acc);
+              it.horizontal_line(ix + 5, iy + 1, 2, id(c_white));
+              it.circle(ix + 4, iy + 7, 2, acc);
+              const float t = millis() * (kind == "dryer" ? 0.006f : 0.004f);
+              it.draw_pixel_at(ix + 4 + lroundf(cosf(t)), iy + 7 + lroundf(sinf(t)), id(c_white));
+            } else if (kind == "door") {
+              it.rectangle(ix + 1, iy, 7, 11, acc);
+              it.draw_pixel_at(ix + 6, iy + 6, id(c_white));
+            } else {
+              it.vertical_line(ix + 4, iy + 1, 6, acc);
+              it.draw_pixel_at(ix + 4, iy + 9, acc);
+            }
+            mq(bx + 13, xr - 1, by + 2, id(f8), acc, al[0]);
+            mq(bx + 13, xr - 1, by + 9, id(f8), id(c_white), al[1]);
           }
         } else {
           const int ty = top + (tbar ? 3 : 4);
