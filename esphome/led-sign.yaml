@@ -28,7 +28,8 @@
 # takes the whole sign for 10 s; after that each one is a card on the clock
 # screen (a tag on the music screen) until HA drops it from the list.
 # Icons: washer (aqua, sparkling), dryer (orange, tumbling), door (red,
-# dripping); anything else gets an amber "!". Adding an alert with one of
+# dripping), doorbell (yellow, dead battery blinking), humidifier (blue,
+# empty drop blinking); anything else gets an amber "!". Adding an alert with one of
 # these icons is a change in HA only (packages/led_sign.yaml).
 #
 # Full-screen moments, in priority order: timer's last minute / TIME'S UP,
@@ -1267,9 +1268,13 @@ display:
         if (kind == "washer") return Color(0, 190, 255);
         if (kind == "dryer") return Color(255, 120, 20);
         if (kind == "door") return Color(255, 45, 40);
+        if (kind == "doorbell") return Color(255, 200, 40);
+        if (kind == "humidifier") return Color(90, 170, 255);
         return id(c_amber);
       };
-      auto has_icon = [](const std::string &kind) { return kind == "washer" || kind == "dryer" || kind == "door"; };
+      auto has_icon = [](const std::string &kind) {
+        return kind == "washer" || kind == "dryer" || kind == "door" || kind == "doorbell" || kind == "humidifier";
+      };
       auto dimc = [](Color c, float b) {
         b = b < 0 ? 0 : (b > 1 ? 1 : b);
         return Color((uint8_t) (c.r * b), (uint8_t) (c.g * b), (uint8_t) (c.b * b));
@@ -1282,6 +1287,49 @@ display:
         const Color acc = alert_color(kind), soft(240, 240, 255), black(0, 0, 0);
         auto R = [&](int a, int b, int w, int h, Color c) { it.filled_rectangle(x + a * k, y + b * k, w * k, h * k, c); };
         auto C = [&](int a, int b, int r, Color c) { it.filled_circle(x + a * k, y + b * k, r * k, c); };
+        auto frame = [&](int a, int b, int w, int h, Color c) {
+          R(a, b, w, 1, c); R(a, b + h - 1, w, 1, c); R(a, b, 1, h, c); R(a + w - 1, b, 1, h, c);
+        };
+        const bool blink = frac(t) < 0.6f;
+        if (kind == "doorbell") {
+          // Video doorbell (tall black body, camera, glowing ring button)
+          // beside a battery blinking its last red bar.
+          const Color ring(60, 200, 255), red(255, 40, 30);
+          if (!hollow) R(3, 0, 13, 28, Color(12, 12, 18));
+          frame(3, 0, 13, 28, acc);
+          R(5, 2, 9, 1, dimc(soft, 0.35f));                                  // glass glint
+          C(9, 7, 3, dimc(soft, 0.55f)); C(9, 7, 2, Color(10, 10, 30));      // camera
+          R(9, 7, 1, 1, Color(70, 130, 255));
+          R(9, 12, 1, 1, dimc(soft, 0.4f));                                  // sensor
+          R(7, 15, 5, 1, dimc(soft, 0.6f));                                  // logo
+          const float p = 0.5f + 0.5f * sinf(tau * t / 2);
+          C(9, 21, 4, dimc(ring, 0.35f + 0.65f * p)); C(9, 21, 3, Color(8, 8, 12));   // ring button
+          R(20, 7, 4, 1, soft);                                              // battery cap
+          frame(19, 8, 6, 16, soft);
+          if (blink) R(20, 20, 4, 3, red);
+          return;
+        }
+        if (kind == "humidifier") {
+          // Tower humidifier: fan on top, grille, water tank with a level
+          // window showing empty, and an empty drop blinking beside it.
+          if (!hollow) R(2, 2, 18, 25, dimc(acc, 0.10f));
+          R(6, 0, 10, 1, dimc(soft, 0.3f)); R(5, 1, 12, 1, dimc(soft, 0.55f));   // fan
+          frame(2, 2, 18, 13, acc);                                          // top unit
+          frame(2, 14, 18, 13, acc);                                         // tank
+          R(5, 5, 6, 1, dimc(soft, 0.5f));                                   // logo
+          for (int yy = 8; yy <= 12; yy += 2)                                // grille
+            for (int xx = 4 + (yy / 2) % 2; xx <= 17; xx += 2) R(xx, yy, 1, 1, dimc(soft, 0.35f));
+          R(10, 16, 2, 9, Color(20, 20, 30));                                // level window
+          R(10, 24, 2, 1, blink ? Color(255, 40, 30) : dimc(acc, 0.4f));
+          R(4, 27, 2, 2, dimc(soft, 0.5f)); R(16, 27, 2, 2, dimc(soft, 0.5f));   // wheels
+          if (blink) {                                                       // empty drop
+            static const int8_t drop[][2] = {{23, 3}, {23, 4}, {22, 5}, {24, 5}, {22, 6}, {24, 6},
+                                             {21, 7}, {25, 7}, {21, 8}, {25, 8}, {21, 9}, {25, 9},
+                                             {22, 10}, {23, 10}, {24, 10}};
+            for (auto &d : drop) R(d[0], d[1], 1, 1, acc);
+          }
+          return;
+        }
         if (hollow) {
           R(0, 0, 26, 1, acc); R(0, 27, 26, 1, acc); R(0, 0, 1, 28, acc); R(25, 0, 1, 28, acc);
         } else {
@@ -2127,6 +2175,19 @@ display:
             } else if (kind == "door") {
               it.rectangle(ix + 1, iy, 7, 11, acc);
               it.draw_pixel_at(ix + 6, iy + 6, id(c_white));
+            } else if (kind == "doorbell") {
+              // Tall doorbell: camera dot, ring button; dead battery blinks red.
+              it.rectangle(ix + 2, iy, 5, 11, acc);
+              it.draw_pixel_at(ix + 4, iy + 2, id(c_white));
+              it.circle(ix + 4, iy + 7, 1, Color(60, 200, 255));
+              if (millis() % 1000 < 600) it.vertical_line(ix + 8, iy + 8, 3, Color(255, 40, 30));
+            } else if (kind == "humidifier") {
+              // Top unit over the tank; the level window's bottom blinks red.
+              it.horizontal_line(ix + 2, iy, 5, Color(150, 150, 160));
+              it.rectangle(ix, iy + 1, 9, 10, acc);
+              it.horizontal_line(ix, iy + 5, 9, acc);
+              it.vertical_line(ix + 4, iy + 6, 4, Color(20, 20, 30));
+              if (millis() % 1000 < 600) it.draw_pixel_at(ix + 4, iy + 9, Color(255, 40, 30));
             } else {
               it.vertical_line(ix + 4, iy + 1, 6, acc);
               it.draw_pixel_at(ix + 4, iy + 9, acc);
