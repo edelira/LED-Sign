@@ -12,7 +12,7 @@
 # automations. Each sensor is "none" when there is nothing to show.
 #   sensor.led_sign_train        COMPANY|NAME|NUMBER|W/E|DEST|LATE|UNTIL_TS|PASS_TS|MPH
 #   sensor.led_sign_plane        FLIGHT|TYPE|ROUTE|AIRLINE|ALT|RATE|SPEED|TRACK|DX|DY|RADIUS
-#   sensor.led_sign_timer        LABEL|END_TS|DURATION
+#   sensor.led_sign_timer        LABEL|END_TS|DURATION, none, or stopped (clears TIME'S UP)
 #   sensor.led_sign_leave        TITLE|AT|LEAVE_TS|START_TS|DRIVE|TRAFFIC
 #   sensor.led_sign_now_playing  TITLE|ARTIST   (attribute art_url)
 #   sensor.led_sign_bears_game   the ESPN summary, held back on the sign by
@@ -683,8 +683,9 @@ text_sensor:
           id(pl_last_seen) = id(sntp_time).now().timestamp;
           id(pl_ms) = millis();
   # Kitchen timer: LABEL|END_TS|DURATION. The sign counts down by itself and
-  # shows TIME'S UP for a minute, so "none" only clears a timer that still
-  # had time on it (cancelled early).
+  # shows TIME'S UP for up to a minute, so "none" only clears a timer that
+  # still had time on it (cancelled early). "stopped" (HA saw the timer
+  # stopped on the speaker / display) clears it at once, TIME'S UP included.
   - platform: homeassistant
     id: ha_timer
     entity_id: sensor.led_sign_timer
@@ -700,7 +701,7 @@ text_sensor:
           }
           const int64_t now = id(sntp_time).now().timestamp;
           if (p.size() < 3) {
-            if (x == "none" && id(timer_end) > now + 5) id(timer_end) = 0;
+            if (x == "stopped" || (x == "none" && id(timer_end) > now + 5)) id(timer_end) = 0;
             return;
           }
           const int64_t end = atoll(p[1].c_str());
