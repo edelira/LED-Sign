@@ -24,15 +24,17 @@
 # (line1, line2, seconds).
 #
 # Alerts: sensor.led_sign_alerts
-# ("TITLE|DETAIL|ICON;TITLE|DETAIL|ICON" or "none", up to 4). A new alert
+# ("TITLE|DETAIL|ICON;TITLE|DETAIL|ICON" or "none", up to 4; an alert can
+# add "|SHORT TITLE|SHORT DETAIL" for the music-screen tag, ~6 letters each). A new alert
 # takes the whole sign for 10 s; after that each one is a card on the clock
 # screen (a tag on the music screen) until HA drops it from the list.
 # Icons: washer (aqua, sparkling), dryer (orange, tumbling), door (red,
-# dripping); anything else gets an amber "!". Adding an alert with one of
+# dripping), doorbell (yellow, dead battery blinking), humidifier (blue,
+# empty drop blinking); anything else gets an amber "!". Adding an alert with one of
 # these icons is a change in HA only (packages/led_sign.yaml).
 #
 # Full-screen moments, in priority order: timer's last minute / TIME'S UP,
-# message, new alert, train passing, leave-by countdown, touchdown, scoreboard after a score, final score,
+# message, new alert, train passing, leave-by countdown, touchdown, scoreboard after a score,
 # plane overhead. Otherwise the screen is shared: music (or the clock and
 # weather), with a timer bar on top while a timer runs and a Bears strip
 # along the bottom during the game.
@@ -153,7 +155,8 @@ globals:
   - id: timer_duration
     type: int
     initial_value: '0'
-  # Alerts (read from HA's sensor.led_sign_alerts): {title, detail, icon} each
+  # Alerts (read from HA's sensor.led_sign_alerts): {title, detail, icon,
+  # short title, short detail} each
   - id: al_list
     type: std::vector<std::vector<std::string>>
   - id: al_ready       # false until the first list after boot (no flash for old alerts)
@@ -309,9 +312,6 @@ globals:
     type: int64_t
     initial_value: '0'
   - id: g_b1_until
-    type: int64_t
-    initial_value: '0'
-  - id: g_b6_until
     type: int64_t
     initial_value: '0'
   # Month theme (sensor.led_sign_theme): "nov", "dec", ... or empty = none
@@ -548,17 +548,18 @@ text_sensor:
             while (a < x.size() && list.size() < 4) {
               size_t b = x.find(';', a);
               if (b == std::string::npos) b = x.size();
-              // One alert: up to three fields split on "|".
+              // One alert: up to five fields split on "|" (the last two,
+              // short title / detail for the music-screen tag, are optional).
               std::vector<std::string> f;
               size_t p = a;
-              while (f.size() < 3) {
+              while (f.size() < 5) {
                 size_t q = x.find('|', p);
-                if (q == std::string::npos || q > b || f.size() == 2) q = b;
+                if (q == std::string::npos || q > b || f.size() == 4) q = b;
                 f.push_back(x.substr(p, q - p));
                 if (q >= b) break;
                 p = q + 1;
               }
-              f.resize(3);
+              f.resize(5);
               if (!f[0].empty()) list.push_back(f);
               a = b + 1;
             }
@@ -964,8 +965,8 @@ interval:
             id(np_off_at) = 0;
           }
           // Bears updates whose spoiler delay is over, oldest first. Score
-          // changes trigger the touchdown / scoreboard screens; the end of
-          // a game triggers the final-score screen.
+          // changes trigger the touchdown / scoreboard screens. The final
+          // score stays in the bottom strip.
           while (!id(g_queue).empty() && id(g_queue).front().first <= t) {
             const std::string x = id(g_queue).front().second;
             id(g_queue).erase(id(g_queue).begin());
@@ -980,7 +981,6 @@ interval:
               id(g_state).clear();
               id(g_td_until) = 0;
               id(g_b1_until) = 0;
-              id(g_b6_until) = 0;
               continue;
             }
             const int us_score = atoi(p[4].c_str()), opp_score = atoi(p[5].c_str());
@@ -992,7 +992,6 @@ interval:
                 id(g_b1_until) = t + 15;
               }
             }
-            if (p[0] == "post" && id(g_state) == "in") id(g_b6_until) = t + 900;
             id(g_state) = p[0];
             id(g_kick) = p[1];
             id(g_opp) = p[2];
@@ -1272,9 +1271,13 @@ display:
         if (kind == "washer") return Color(0, 190, 255);
         if (kind == "dryer") return Color(255, 120, 20);
         if (kind == "door") return Color(255, 45, 40);
+        if (kind == "doorbell") return Color(255, 200, 40);
+        if (kind == "humidifier") return Color(90, 170, 255);
         return id(c_amber);
       };
-      auto has_icon = [](const std::string &kind) { return kind == "washer" || kind == "dryer" || kind == "door"; };
+      auto has_icon = [](const std::string &kind) {
+        return kind == "washer" || kind == "dryer" || kind == "door" || kind == "doorbell" || kind == "humidifier";
+      };
       auto dimc = [](Color c, float b) {
         b = b < 0 ? 0 : (b > 1 ? 1 : b);
         return Color((uint8_t) (c.r * b), (uint8_t) (c.g * b), (uint8_t) (c.b * b));
@@ -1287,6 +1290,49 @@ display:
         const Color acc = alert_color(kind), soft(240, 240, 255), black(0, 0, 0);
         auto R = [&](int a, int b, int w, int h, Color c) { it.filled_rectangle(x + a * k, y + b * k, w * k, h * k, c); };
         auto C = [&](int a, int b, int r, Color c) { it.filled_circle(x + a * k, y + b * k, r * k, c); };
+        auto frame = [&](int a, int b, int w, int h, Color c) {
+          R(a, b, w, 1, c); R(a, b + h - 1, w, 1, c); R(a, b, 1, h, c); R(a + w - 1, b, 1, h, c);
+        };
+        const bool blink = frac(t) < 0.6f;
+        if (kind == "doorbell") {
+          // Video doorbell (tall black body, camera, glowing ring button)
+          // beside a battery blinking its last red bar.
+          const Color ring(60, 200, 255), red(255, 40, 30);
+          if (!hollow) R(3, 0, 13, 28, Color(12, 12, 18));
+          frame(3, 0, 13, 28, acc);
+          R(5, 2, 9, 1, dimc(soft, 0.35f));                                  // glass glint
+          C(9, 7, 3, dimc(soft, 0.55f)); C(9, 7, 2, Color(10, 10, 30));      // camera
+          R(9, 7, 1, 1, Color(70, 130, 255));
+          R(9, 12, 1, 1, dimc(soft, 0.4f));                                  // sensor
+          R(7, 15, 5, 1, dimc(soft, 0.6f));                                  // logo
+          const float p = 0.5f + 0.5f * sinf(tau * t / 2);
+          C(9, 21, 4, dimc(ring, 0.35f + 0.65f * p)); C(9, 21, 3, Color(8, 8, 12));   // ring button
+          R(20, 7, 4, 1, soft);                                              // battery cap
+          frame(19, 8, 6, 16, soft);
+          if (blink) R(20, 20, 4, 3, red);
+          return;
+        }
+        if (kind == "humidifier") {
+          // Tower humidifier: fan on top, grille, water tank with a level
+          // window showing empty, and an empty drop blinking beside it.
+          if (!hollow) R(2, 2, 18, 25, dimc(acc, 0.10f));
+          R(6, 0, 10, 1, dimc(soft, 0.3f)); R(5, 1, 12, 1, dimc(soft, 0.55f));   // fan
+          frame(2, 2, 18, 13, acc);                                          // top unit
+          frame(2, 14, 18, 13, acc);                                         // tank
+          R(5, 5, 6, 1, dimc(soft, 0.5f));                                   // logo
+          for (int yy = 8; yy <= 12; yy += 2)                                // grille
+            for (int xx = 4 + (yy / 2) % 2; xx <= 17; xx += 2) R(xx, yy, 1, 1, dimc(soft, 0.35f));
+          R(10, 16, 2, 9, Color(20, 20, 30));                                // level window
+          R(10, 24, 2, 1, blink ? Color(255, 40, 30) : dimc(acc, 0.4f));
+          R(4, 27, 2, 2, dimc(soft, 0.5f)); R(16, 27, 2, 2, dimc(soft, 0.5f));   // wheels
+          if (blink) {                                                       // empty drop
+            static const int8_t drop[][2] = {{23, 3}, {23, 4}, {22, 5}, {24, 5}, {22, 6}, {24, 6},
+                                             {21, 7}, {25, 7}, {21, 8}, {25, 8}, {21, 9}, {25, 9},
+                                             {22, 10}, {23, 10}, {24, 10}};
+            for (auto &d : drop) R(d[0], d[1], 1, 1, acc);
+          }
+          return;
+        }
         if (hollow) {
           R(0, 0, 26, 1, acc); R(0, 27, 26, 1, acc); R(0, 0, 1, 28, acc); R(25, 0, 1, 28, acc);
         } else {
@@ -1431,15 +1477,13 @@ display:
         const float phase = el * 0.0225f;        // wheel spin
 
         // Colours by operator: Amtrak silver/blue/red, freight orange, Metra
-        // blue locomotive with silver bi-level (gallery) cars.
+        // silver bi-level (gallery) cars.
         const bool metra = id(tr_operator) == "METRA";
         Color body(170, 175, 185), st1(30, 80, 200), st2(220, 30, 40);
         if (id(tr_operator) == "FREIGHT") { body = Color(230, 100, 20); st1 = Color(20, 20, 20); st2 = Color(255, 200, 40); }
-        Color glass(110, 160, 230), locoBody = body, locoSt1 = st1;
-        if (metra) { body = Color(165, 170, 180); st1 = Color(20, 70, 200); glass = Color(40, 55, 80);
-                     locoBody = Color(20, 70, 200); locoSt1 = Color(165, 170, 180); }
-        const Color dark(25, 30, 45), wheel(60, 60, 60);
-        const Color rail(90, 90, 90), tie(60, 40, 25), lamp(255, 220, 60), tail(230, 20, 20);
+        Color glass(110, 160, 230);
+        if (metra) { body = Color(165, 170, 180); st1 = Color(20, 70, 200); glass = Color(40, 55, 80); }
+        const Color wheel(60, 60, 60), rail(90, 90, 90), tie(60, 40, 25);
 
         // Drawing helpers, clipped by hand to [clip0, clip1).
         int clip0 = 0, clip1 = W;
@@ -1479,87 +1523,18 @@ display:
           box(x, wy + wh + 1 + s, L, 1, st2);
           wheels(x, top, L, h);
         };
-        // faceLeft: which end the nose is on (a Metra loco pushing an
-        // inbound train faces west, away from the direction of travel).
-        auto loco = [&](int x, int top, int L, int h, bool faceLeft, bool lead = true) {
-          int nose = metra ? h / 3 : h / 2, s = std::max(1, h / 8);
-          for (int i = 0; i < L; i++) {
-            int d = faceLeft ? i : L - 1 - i;          // distance from the nose end
-            int t = d < nose ? top + nose - d : top;   // sloped nose
-            box(x + i, t, 1, top + h - t, locoBody);
-          }
-          int cw = std::max(3, h / 3);
-          box(faceLeft ? x + nose - 1 : x + L - nose - cw + 1, top + h / 4 + 1, cw, std::max(2, h / 4), metra ? glass : dark);
-          box(x, top + h * 3 / 5, L, s, locoSt1);
-          box(x, top + h * 3 / 5 + s, L, 1, st2);
-          // Headlight when leading, red marker light when it's the back end.
-          box(faceLeft ? x + 1 : x + L - 3, top + h - std::max(3, h / 4), 2, 2, lead ? lamp : tail);
-          wheels(x, top, L, h);
-        };
-        // Metra cab car: a gallery car with a driving cab on one end (flat
-        // front, windshield, headlights when leading, red markers when last).
-        auto cab = [&](int x, int top, int L, int h, bool cabLeft, bool lead) {
-          car(x, top, L, h);
-          int cw = std::max(3, h / 6), ex = cabLeft ? x : x + L - cw;
-          box(ex, top + 1, cw, h - 1, locoBody);                         // blue cab end
-          box(ex + (cabLeft ? 1 : 0), top + h / 5, cw - 1, std::max(2, h / 5), dark);   // windshield
-          int lx = cabLeft ? x : x + L - 2;
-          if (lead) {
-            box(lx, top + h - std::max(4, h / 4), 2, 2, lamp);
-            box(lx, top + 2, 2, 1, lamp);
-          } else {
-            box(lx, top + h - std::max(4, h / 4), 2, 2, tail);
-            box(lx, top + 2, 2, 1, tail);
-          }
-        };
         auto track = [&](int y) {
           box(clip0, y, clip1 - clip0, 1, rail);
           for (int x = clip0; x < clip1; x += 5) box(x, y + 1, 1, 1, tie);
         };
 
-        // Full-width train: a locomotive and its cars cross the whole sign.
-        // Metra: 7 cars (the cab car is the 7th); Amtrak and freight: 5.
-        // Timed trains (HA sent PASS_TS and MPH) move at the real speed, at
-        // the sign's scale (one 69 px car = an 85 ft car, so 1.19 px/s per
-        // mph), with the front at the middle of the sign as the real one
-        // passes the house; the screen ends as the last car leaves (above).
-        // Without timing: the old 125 px/s run right when the train arrives.
-        const int h = 24, top = 30, cars = metra ? 7 : 5, gap = 2;
-        const int locoL = h * 12 / 5, carL = h * 29 / 10;
-        const int trainL = locoL + cars * (carL + gap);
+        // Info screen only (the full-width animated train was removed
+        // 2026-12-03, owner's call). The screen still ends when a train of
+        // this length at this speed would have passed (see above).
+        const int h = 24;
         const bool timed = id(tr_pass_ms) > 0;
         const float pxms = timed ? id(tr_mph) * 1.19f / 1000.0f : 0.125f;
-        // Front's distance past the entry edge, in px (negative = not here yet).
         const int64_t now_ms = (int64_t) millis();
-        const int run = timed ? (int) (W / 2 + (now_ms - id(tr_pass_ms)) * pxms) : (int) (el * 0.125f);
-        if (wide && run >= 0 && run < W + trainL) {
-          std::string title = id(tr_operator);
-          if (id(tr_number) > 0) title += "  #" + std::to_string(id(tr_number));
-          it.print(W / 2, 2, id(f16), id(c_amber), TextAlign::TOP_CENTER, title.c_str());
-          track(top + h + 5);
-          // Leading end first: westbound enters from the right. x is the left end.
-          int x = left ? W - run : run - trainL;
-          if (metra) {
-            // Push-pull: the loco stays on the Aurora (west, left) end and the
-            // cab car on the Chicago end. Outbound the loco leads; inbound the
-            // cab car leads and the loco pushes.
-            loco(x, top, locoL, h, true, left);
-            int cx = x + locoL + gap;
-            for (int c = 0; c < cars - 1; c++, cx += carL + gap) car(cx, top, carL, h);
-            cab(cx, top, carL, h, false, !left);
-          } else if (left) {
-            loco(x, top, locoL, h, true);
-            int cx = x + locoL + gap;
-            for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
-            box(cx - gap - 2, top + 2, 2, 2, tail);              // marker on the last car
-          } else {
-            box(x, top + 2, 2, 2, tail);
-            int cx = x;
-            for (int c = 0; c < cars; c++, cx += carL + gap) car(cx, top, carL, h);
-            loco(cx, top, locoL, h, false);
-          }
-          return;
-        }
 
         if (wide) {
           // Left panel: cars rolling past in the direction of travel.
@@ -1647,7 +1622,7 @@ display:
         return;
       }
 
-      // ---- Bears: touchdown, scoreboard after a score, final score ----
+      // ---- Bears: touchdown and the scoreboard after a score ----
       if (wide && !id(g_state).empty()) {
         const Color usbg = hexc(id(g_us_c), 110), usfg = hexc(id(g_us_a), 255);
         const Color opbg = hexc(id(g_opp_c), 110), opfg = hexc(id(g_opp_a), 255);
@@ -1686,19 +1661,6 @@ display:
           it.horizontal_line(0, 51, W, line_c);
           txt(2, 55, id(f8), id(c_amber), TextAlign::TOP_LEFT, std::string(hm) + " " + ampm);
           if (have_wx) txt(W - 2, 55, id(f8), id(c_white), TextAlign::TOP_RIGHT, temp);
-          return;
-        }
-        if (id(g_b6_until) > ts && id(g_state) == "post") {
-          txt(W / 2, 2, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_status));
-          it.filled_rectangle(0, 14, 94, 26, usbg);
-          it.filled_rectangle(98, 14, 94, 26, opbg);
-          txt(3, 22, id(f16), usfg, TextAlign::TOP_LEFT, "CHI");
-          txt(91, 22, id(f16), usfg, TextAlign::TOP_RIGHT, us_s);
-          txt(101, 22, id(f16), opfg, TextAlign::TOP_LEFT, id(g_opp));
-          txt(189, 22, id(f16), opfg, TextAlign::TOP_RIGHT, op_s);
-          const int d = id(g_us) - id(g_them);
-          txt(W / 2, 48, id(f8), d > 0 ? id(c_green) : (d < 0 ? id(c_red) : id(c_white)), TextAlign::TOP_CENTER,
-              d > 0 ? "BEARS WIN" : (d < 0 ? "BEARS LOSE" : "TIE GAME"));
           return;
         }
       }
@@ -1767,8 +1729,9 @@ display:
       const bool music = id(np_active);
       const std::string &gs = id(g_state);
       // Pre-game goes in the weather spot on the clock screen, in the strip otherwise.
-      // After the game, only the 15-minute final-score screen; no strip.
-      const bool strip = wide && !gs.empty() && (gs != "pre" || music) && gs != "post";
+      // After the game the strip stays with the final score (FINAL), until the
+      // Bears sensor drops the game.
+      const bool strip = wide && !gs.empty() && (gs != "pre" || music);
       const int ox = (music && wide) ? 64 : 0;   // music keeps the album art panel whole
       const int top = tbar ? 16 : 0, bot = strip ? 51 : 64;
 
@@ -1987,10 +1950,65 @@ display:
       auto otxt = [&](int x, int y, display::BaseFont *f, Color c, TextAlign a, const std::string &s) {
         oprint(x, y - cap(f), f, c, a, s.c_str());
       };
+      // Team nickname from ESPN's abbreviation (the sensor only carries "NO");
+      // unknown abbreviations are shown as they are.
+      auto nick = [](const std::string &abbr) -> std::string {
+        static const char *table[][2] = {
+          {"ARI", "CARDINALS"},
+          {"ATL", "FALCONS"},
+          {"BAL", "RAVENS"},
+          {"BUF", "BILLS"},
+          {"CAR", "PANTHERS"},
+          {"CHI", "BEARS"},
+          {"CIN", "BENGALS"},
+          {"CLE", "BROWNS"},
+          {"DAL", "COWBOYS"},
+          {"DEN", "BRONCOS"},
+          {"DET", "LIONS"},
+          {"GB", "PACKERS"},
+          {"HOU", "TEXANS"},
+          {"IND", "COLTS"},
+          {"JAX", "JAGUARS"},
+          {"KC", "CHIEFS"},
+          {"LV", "RAIDERS"},
+          {"LAC", "CHARGERS"},
+          {"LAR", "RAMS"},
+          {"MIA", "DOLPHINS"},
+          {"MIN", "VIKINGS"},
+          {"NE", "PATRIOTS"},
+          {"NO", "SAINTS"},
+          {"NYG", "GIANTS"},
+          {"NYJ", "JETS"},
+          {"PHI", "EAGLES"},
+          {"PIT", "STEELERS"},
+          {"SF", "49ERS"},
+          {"SEA", "SEAHAWKS"},
+          {"TB", "BUCCANEERS"},
+          {"TEN", "TITANS"},
+          {"WSH", "COMMANDERS"},
+        };
+        for (auto &t : table)
+          if (abbr == t[0]) return t[1];
+        return abbr;
+      };
+      // "@" (the font has no such glyph): 7x7, top-left at (x, y), with the
+      // same 1 px black outline as the text while a background is drawn.
+      auto at_sign = [&](int x, int y, Color c) {
+        static const char *rows[7] = {".#####.", "#.....#", "#.###.#", "#.#.#.#", "#.####.", "#......", ".#####."};
+        for (int pass = layered ? 0 : 1; pass < 2; pass++)
+          for (int r = 0; r < 7; r++)
+            for (int q = 0; q < 7; q++) {
+              if (rows[r][q] != '#') continue;
+              if (pass == 0) { for (auto &d : od) it.draw_pixel_at(x + q + d[0], y + r + d[1], black); }
+              else it.draw_pixel_at(x + q, y + r, c);
+            }
+      };
       // November card: a turkey fanning its tail and bobbing its head; cy = body row.
       auto turkey = [&](int tx, int cy) {
         const float fan = 0.85f + 0.15f * (0.5f + 0.5f * sinf(tsec * 1.26f));
-        const Color fc[3] = {Color(230, 30, 40), Color(255, 110, 20), gold};
+        // Feathers at ~55%: a full-brightness block this big drew enough current
+        // to make the whole panel dip (flicker) on the sign's supply.
+        const Color fc[3] = {dimc(Color(230, 30, 40), 0.55f), dimc(Color(255, 110, 20), 0.55f), dimc(gold, 0.55f)};
         const int rr[3] = {14, 11, 8};
         for (int i = 0; i < 3; i++) {
           const int r = (int) lroundf(rr[i] * fan);
@@ -2137,11 +2155,49 @@ display:
             txt(xr, 47, id(f16), id(c_white), TextAlign::TOP_RIGHT, temp);
             wx_small(xr - text_w(id(f16), temp) - 10, 52);
           } else if (pick >= 0 && pick < n_al) {
+            // Alert tag, styled like the trash tag: near-black fill, a thin
+            // outline and a small icon in the alert's colour, the title in
+            // that colour and the detail in white. Rows 43..57, clear of
+            // the December snow drift (58 and below).
             const auto &al = id(al_list)[pick];
             const Color acc = alert_color(al[2]);
-            it.filled_rectangle(xr - 44, 45, 46, 15, dimc(acc, 0.22f));
-            mq(xr - 42, xr, 46, id(f8), acc, al[0]);
-            mq(xr - 42, xr, 53, id(f8), id(c_white), al[1]);
+            const int bx = xr - 44, by = 43;
+            it.filled_rectangle(bx, by, 46, 15, Color(8, 8, 10));
+            it.rectangle(bx, by, 46, 15, dimc(acc, 0.6f));
+            // 9x11 icon at (ix, iy).
+            const int ix = bx + 2, iy = by + 2;
+            const std::string &kind = al[2];
+            if (kind == "washer" || kind == "dryer") {
+              // Front-loader: body, control strip, round door, drum turning.
+              it.rectangle(ix, iy, 9, 11, acc);
+              it.horizontal_line(ix, iy + 3, 9, acc);
+              it.horizontal_line(ix + 5, iy + 1, 2, id(c_white));
+              it.circle(ix + 4, iy + 7, 2, acc);
+              const float t = millis() * (kind == "dryer" ? 0.006f : 0.004f);
+              it.draw_pixel_at(ix + 4 + lroundf(cosf(t)), iy + 7 + lroundf(sinf(t)), id(c_white));
+            } else if (kind == "door") {
+              it.rectangle(ix + 1, iy, 7, 11, acc);
+              it.draw_pixel_at(ix + 6, iy + 6, id(c_white));
+            } else if (kind == "doorbell") {
+              // Tall doorbell: camera dot, ring button; dead battery blinks red.
+              it.rectangle(ix + 2, iy, 5, 11, acc);
+              it.draw_pixel_at(ix + 4, iy + 2, id(c_white));
+              it.circle(ix + 4, iy + 7, 1, Color(60, 200, 255));
+              if (millis() % 1000 < 600) it.vertical_line(ix + 8, iy + 8, 3, Color(255, 40, 30));
+            } else if (kind == "humidifier") {
+              // Top unit over the tank; the level window's bottom blinks red.
+              it.horizontal_line(ix + 2, iy, 5, Color(150, 150, 160));
+              it.rectangle(ix, iy + 1, 9, 10, acc);
+              it.horizontal_line(ix, iy + 5, 9, acc);
+              it.vertical_line(ix + 4, iy + 6, 4, Color(20, 20, 30));
+              if (millis() % 1000 < 600) it.draw_pixel_at(ix + 4, iy + 9, Color(255, 40, 30));
+            } else {
+              it.vertical_line(ix + 4, iy + 1, 6, acc);
+              it.draw_pixel_at(ix + 4, iy + 9, acc);
+            }
+            // Short words if HA gave them (the tag fits ~6 letters), else scroll.
+            mq(bx + 13, xr - 1, by + 2, id(f8), acc, al[3].empty() ? al[0] : al[3]);
+            mq(bx + 13, xr - 1, by + 9, id(f8), id(c_white), al[4].empty() ? al[1] : al[4]);
           }
         } else {
           const int ty = top + (tbar ? 3 : 4);
@@ -2292,10 +2348,17 @@ display:
           return;
         }
         if (card == C_BEARS) {
-          it.filled_rectangle(129, s_top, W - 129, s_bot - s_top + 1, hexc(id(g_us_c), 60));
-          stack({T(id(f8), hexc(id(g_us_a), 255), id(g_home) ? "BEARS VS" : "BEARS AT"),
-                 T(id(f16), id(c_white), id(g_opp)), T(id(f8), id(c_amber), id(g_kick)),
-                 T(id(f8), id(c_dim), id(g_channel))}, 4, false);
+          // BEARS, VS (@ away), the opponent's nickname, kickoff time and
+          // channel. Both team names are the same size. No fill, so the sky
+          // shows through. Last lines drop first if a bar leaves too little room.
+          std::vector<Item> v;
+          v.push_back(T(id(f8), hexc(id(g_us_a), 255), "BEARS"));
+          if (id(g_home)) v.push_back(T(id(f8), id(c_dim), "VS"));
+          else v.push_back({5, [&](int y) { at_sign(cx - 3, y - 1, id(c_dim)); }});
+          v.push_back(T(id(f8), hexc(id(g_opp_a), 255), nick(id(g_opp))));
+          v.push_back(T(id(f8), id(c_amber), id(g_kick)));
+          if (!id(g_channel).empty()) v.push_back(T(id(f8), id(c_dim), id(g_channel)));
+          stack(v, 4, false);
           return;
         }
         if (!have_wx) {
@@ -2367,6 +2430,15 @@ display:
           txt(cx, top + 13, id(f8), id(c_white), TextAlign::TOP_CENTER, id(tm_label));
           txt(cx, top + 24, id(f8), id(c_amber), TextAlign::TOP_CENTER, hl);
         }
+        return;
+      }
+      if (card == C_BEARS && full) {
+        txt(cx, 6, id(f8), hexc(id(g_us_a), 255), TextAlign::TOP_CENTER, "BEARS");
+        if (id(g_home)) txt(cx, 16, id(f8), id(c_dim), TextAlign::TOP_CENTER, "VS");
+        else at_sign(cx - 3, 15, id(c_dim));
+        txt(cx, 26, id(f8), hexc(id(g_opp_a), 255), TextAlign::TOP_CENTER, nick(id(g_opp)));
+        txt(cx, 40, id(f8), id(c_amber), TextAlign::TOP_CENTER, id(g_kick));
+        txt(cx, 51, id(f8), id(c_dim), TextAlign::TOP_CENTER, id(g_channel));
         return;
       }
       if (card == C_BEARS) {
