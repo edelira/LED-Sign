@@ -2255,7 +2255,10 @@ display:
       if (now.hour >= 19 && id(tm_code) >= 0 && !std::isnan(id(ha_tm_hi).state)) cards[n++] = C_TMRW;
       if (gs == "pre") cards[n++] = C_BEARS;
       if (id(ha_trash).state) cards[n++] = C_TRASH;
-      if (theme && id(al_list).empty()) cards[n++] = C_THEME;   // alerts get the turns instead
+      // The theme card (turkey / tree) takes a turn unless alerts are up. December's
+      // tree card is the Christmas countdown, so it stops after the 25th
+      // (HA sends no day count then); the lights and snow stay up to Jan 6.
+      if (theme && id(al_list).empty() && !(th_dec && id(th_days) < 0)) cards[n++] = C_THEME;
       for (int i = 0; i < (int) id(al_list).size() && i < 4; i++) cards[n++] = C_ALERT + i;
       const int card = cards[(millis() / 8000) % n];
       const bool full = !tbar && !strip;
